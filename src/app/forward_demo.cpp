@@ -162,12 +162,16 @@ namespace app {
       );
       auto delivered = it->second.preview;
       delivered.id = "99501";
+      const auto comment = it->second.forwardComment;
       confirmOutgoing(delivered);
       require(
-          m_pendingSends.size() == 2, "A first validated confirmation releases the comment as a separate queued message"
+          m_pendingSends.size() == 1
+              && !m_pendingSends.contains(delivered.nonce)
+              && m_pendingSends.begin()->second.preview.content == comment,
+          "A validated confirmation frees the forward slot and queues its comment"
       );
       confirmOutgoing(delivered);
-      require(m_pendingSends.size() == 2, "Duplicate confirmations never send the comment twice");
+      require(m_pendingSends.size() == 1, "Duplicate confirmations never send the comment twice");
     } else if (step == 7) {
       clearOutgoing();
       m_messages.front().content.clear();

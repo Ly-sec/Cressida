@@ -147,20 +147,44 @@ namespace app {
       require(m_openFolders.empty(), "Layout refresh does not force the selected server folder back open");
       open();
     } else if (step == 9) {
+      constexpr std::size_t folderChannels = 1001;
+      auto& background = m_guildChannels["2"];
+      for (std::size_t i = 0; i < folderChannels; ++i) {
+        api::Channel channel{std::to_string(20000 + i), "background-chat", 0};
+        channel.lastMessageId = "9100";
+        background.push_back(std::move(channel));
+      }
+      m_unreadTimeline.snapshot({{"201", {"9000", "9100", 3}}});
+      m_unreadGuilds["201"] = "2";
+      m_unreadChannels.insert("201");
       const auto action = guildReadAction(m_folders.front().guildIds);
       const auto request = api::interactionRequest(action);
       require(
           request
               && std::ranges::find(action.readStates, std::pair<std::string, std::string>{"201", "9100"})
                   != action.readStates.end()
-              && action.readStates.size() >= 2,
-          "Folder reads include channel cursors from both selected and background servers"
+              && action.readStates.size() > folderChannels,
+          "Large folder reads include every selected and background server in a valid action"
       );
       click(Kind::FolderRead);
+      api::Event failed;
+      failed.interaction = action;
+      failed.error = "Could not mark this folder as read.";
+      serverMenuInteractionResult(failed);
+      require(
+          m_unreadTimeline.mentions("201") == 3 && !m_status.empty(),
+          "Failed folder reads retain mention counts and report an explicit error"
+      );
+      m_unreadTimeline.snapshot({{"201", {"9000", "9200", 4, {"9200"}}}});
       api::Event ack;
       ack.interaction = action;
       serverMenuInteractionResult(ack);
-      require(m_localRead["201"] == "9100", "Folder read acknowledgements update every included server");
+      require(
+          m_localRead["201"] == "9100"
+              && m_localRead[background.back().id] == "9100"
+              && m_unreadTimeline.mentions("201") == 1,
+          "Folder reads acknowledge every batch while preserving mentions that arrived after the click"
+      );
     } else if (step == 10) {
       api::Event stale;
       stale.interaction = api::Interaction{

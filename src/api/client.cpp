@@ -2465,6 +2465,7 @@ namespace api {
         std::string path;
         Json body;
         Json pendingReadStates;
+        std::size_t nextReadState = 0;
         const char* method = nullptr;
         std::optional<InteractionRequest> interaction;
         bool autoModerationFeedbackSubmitted = false;
@@ -2865,10 +2866,9 @@ namespace api {
           } else if (command.interaction->kind == InteractionKind::MarkGuildRead) {
             pendingReadStates = std::move(body["read_states"]);
             body["read_states"] = Json::array();
-            const auto count = std::min<std::size_t>(100, pendingReadStates.size());
-            for (std::size_t i = 0; i < count; ++i)
-              body["read_states"].push_back(pendingReadStates[i]);
-            pendingReadStates.erase(pendingReadStates.begin(), pendingReadStates.begin() + count);
+            const auto count = std::min(guildReadBatchSize, pendingReadStates.size());
+            while (nextReadState < count)
+              body["read_states"].push_back(pendingReadStates[nextReadState++]);
           } else if (
               command.interaction->kind == InteractionKind::MoveGuild
               || command.interaction->kind == InteractionKind::EditGuildFolder
@@ -3165,12 +3165,11 @@ namespace api {
         // marker is supplementary, like Discord's fire-and-forget marker update.
         if (autoModerationFeedbackSubmitted && !response)
           response = Json::object();
-        while (response && pendingReadStates.is_array() && !pendingReadStates.empty()) {
+        while (response && pendingReadStates.is_array() && nextReadState < pendingReadStates.size()) {
           auto reads = Json::array();
-          const auto count = std::min<std::size_t>(100, pendingReadStates.size());
+          const auto count = std::min(guildReadBatchSize, pendingReadStates.size() - nextReadState);
           for (std::size_t i = 0; i < count; ++i)
-            reads.push_back(pendingReadStates[i]);
-          pendingReadStates.erase(pendingReadStates.begin(), pendingReadStates.begin() + count);
+            reads.push_back(pendingReadStates[nextReadState++]);
           const Json next{{"read_states", std::move(reads)}};
           response = request(token, path, &next, transfer, cooldown, {}, "POST");
         }

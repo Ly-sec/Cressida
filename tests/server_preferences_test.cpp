@@ -243,8 +243,21 @@ int main() {
     );
     reads.readStates.emplace_back("../channel", "123");
     require(!interactionRequest(reads), "A malformed bulk read target rejects the entire action");
-    reads.readStates.assign(1001, {"1", "2"});
-    require(!interactionRequest(reads), "Bulk read inputs have a hard bounded size");
+    reads.readStates.clear();
+    constexpr std::size_t folderChannels = 1001;
+    for (std::size_t i = 1; i <= folderChannels; ++i)
+      reads.readStates.emplace_back(std::to_string(i), std::to_string(i + folderChannels));
+    request = interactionRequest(reads);
+    require(
+        request && request->body["read_states"].size() == folderChannels,
+        "A folder with more than 1,000 channels remains one complete read action"
+    );
+    reads.readStates.back().second = "../message";
+    require(!interactionRequest(reads), "Malformed cursors after the first thousand channels still reject the action");
+    reads.readStates.assign(maxGuildReadStates, {"1", "2"});
+    require(interactionRequest(reads).has_value(), "The complete bounded folder input is accepted and deduplicated");
+    reads.readStates.emplace_back("3", "4");
+    require(!interactionRequest(reads), "Bulk read inputs retain a hard bounded size");
     require(
         !interactionRequest({.kind = Kind::MarkGuildRead, .guild = "10"}),
         "An empty read action makes no network request"

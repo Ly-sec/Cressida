@@ -107,7 +107,7 @@ namespace api {
     return body;
   }
   std::optional<nlohmann::json> guildReadBody(const std::vector<std::pair<std::string, std::string>>& states) {
-    if (states.empty() || states.size() > 1000)
+    if (states.empty() || states.size() > maxGuildReadStates)
       return {};
     std::map<std::string, std::string> channels;
     for (const auto& [channel, message] : states) {

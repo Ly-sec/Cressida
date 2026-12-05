@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <nlohmann/json_fwd.hpp>
@@ -24,7 +25,9 @@ namespace api {
   };
   std::map<std::string, GuildNotification> guildNotifications(const nlohmann::json& settings);
   std::optional<nlohmann::json> guildNotificationPatch(const GuildNotification& patch, int muteDuration = -1);
+  inline constexpr std::size_t maxGuildReadStates = 100000;
+  inline constexpr std::size_t guildReadBatchSize = 100;
   // One queue entry covers the complete read action rather than overflowing the
-  // ordinary bounded mutation queue on servers with many unread channels.
+  // ordinary bounded mutation queue on servers or folders with many channels.
   std::optional<nlohmann::json> guildReadBody(const std::vector<std::pair<std::string, std::string>>& states);
 } // namespace api

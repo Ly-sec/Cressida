@@ -96,6 +96,11 @@ Click a folder to expand or collapse it. An expanded folder keeps its servers
 together on a shared background. Folder opening and closing follow the reduced
 motion preference.
 
+Right-click a folder and choose **Mark Folder as Read** to clear unread activity
+across its servers without opening each one. Large folders are handled in
+batches. Mentions that arrive after you click remain unread. If the action
+fails, Cressida shows an error so you can try again.
+
 ## Rearrange servers
 
 Drag a server or folder in the rail to rearrange it:

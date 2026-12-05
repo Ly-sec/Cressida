@@ -194,6 +194,138 @@ int main() {
         bounded.badges.size() == 16 && bounded.mutualFriends.size() == 3, "Profile thumbnails and badges stay bounded"
     );
 
+    {
+      api::UserDirectory gateway, view;
+      const auto dispatch = [&](const std::string& type, const json& data) { view.apply(gateway.consume(type, data)); };
+      const std::string oldHash = "11111111111111111111111111111111";
+      const std::string currentHash = "22222222222222222222222222222222";
+      const std::string oldGuildHash = "33333333333333333333333333333333";
+      const std::string currentGuildHash = "44444444444444444444444444444444";
+      const json user{{"id", "11"}, {"username", "maya"}, {"avatar", oldHash}};
+      const auto oldProfile = api::parseUserProfile(json{{"user", user}});
+      const auto oldGuildProfile =
+          api::parseUserProfile(json{{"user", user}, {"guild_member", {{"avatar", oldGuildHash}}}}, "10");
+      const auto currentAvatar = api::avatarPath(json{{"id", "11"}, {"avatar", currentHash}});
+      const auto currentGuildAvatar = "/guilds/10/users/11/avatars/" + currentGuildHash + ".png?size=128";
+      require(
+          oldGuildProfile.globalAvatar == oldProfile.user.avatar
+              && oldGuildProfile.guildAvatar == oldGuildProfile.user.avatar
+              && view.profileAvatar(oldGuildProfile) == oldGuildProfile.user.avatar,
+          "Profile reads retain separate global and server avatar fallbacks"
+      );
+      const auto noGuildAvatar = api::parseUserProfile(json{{"user", user}, {"guild_member", json::object()}}, "10");
+      const auto clearedGuildAvatar =
+          api::parseUserProfile(json{{"user", user}, {"guild_member", {{"avatar", nullptr}}}}, "10");
+      require(
+          !noGuildAvatar.guildAvatar
+              && clearedGuildAvatar.guildAvatar == ""
+              && view.profileAvatar(clearedGuildAvatar) == oldProfile.user.avatar,
+          "Profile parsing distinguishes an unknown server avatar from an explicit global fallback"
+      );
+      dispatch("READY", json{{"users", json::array({user})}});
+      dispatch("USER_UPDATE", json{{"id", "11"}, {"avatar", currentHash}});
+      require(
+          view.profileAvatar(oldProfile) == currentAvatar,
+          "An older profile response cannot replace a live global avatar, including partial user updates"
+      );
+      require(
+          view.profileAvatar(oldGuildProfile) == oldGuildProfile.user.avatar,
+          "A global avatar update does not replace a separate server avatar"
+      );
+      dispatch("GUILD_MEMBER_UPDATE", json{{"guild_id", "10"}, {"user", {{"id", "11"}}}, {"avatar", currentGuildHash}});
+      require(
+          view.profileAvatar(oldGuildProfile) == currentGuildAvatar && view.profileAvatar(oldProfile) == currentAvatar,
+          "Live server avatar updates override stale profile fields without changing the DM avatar"
+      );
+      dispatch("PRESENCE_UPDATE", json{{"user", {{"id", "11"}, {"username", "maya"}}}, {"status", "idle"}});
+      dispatch("GUILD_MEMBER_UPDATE", json{{"guild_id", "10"}, {"user", {{"id", "11"}}}, {"nick", "New name"}});
+      dispatch("USER_UPDATE", json{{"id", "11"}, {"avatar", "../invalid"}});
+      dispatch("GUILD_MEMBER_UPDATE", json{{"guild_id", "10"}, {"user", {{"id", "11"}}}, {"avatar", 42}});
+      require(
+          view.profileAvatar(oldProfile) == currentAvatar && view.profileAvatar(oldGuildProfile) == currentGuildAvatar,
+          "Omitted and malformed avatar fields preserve the last valid avatar in each scope"
+      );
+      dispatch("USER_UPDATE", json{{"id", "11"}, {"avatar", nullptr}});
+      const auto defaultAvatar = api::avatarPath(json{{"id", "11"}});
+      require(
+          view.profileAvatar(oldProfile) == defaultAvatar && view.profileAvatar(oldGuildProfile) == currentGuildAvatar,
+          "Removing a global avatar restores its default without clearing a server avatar"
+      );
+      dispatch("GUILD_MEMBER_UPDATE", json{{"guild_id", "10"}, {"user", {{"id", "11"}}}, {"avatar", nullptr}});
+      require(
+          view.profileAvatar(oldGuildProfile) == defaultAvatar,
+          "Removing a server avatar falls back to the current global avatar instead of stale profile data"
+      );
+      dispatch("USER_UPDATE", json{{"id", "11"}, {"avatar", currentHash}});
+      dispatch("RESUMED", json::object());
+      require(view.profileAvatar(oldGuildProfile) == currentAvatar, "Resuming retains an explicit server avatar clear");
+      auto otherGuild = oldGuildProfile;
+      otherGuild.guild = "20";
+      otherGuild.guildAvatar = "/guilds/20/users/11/avatars/" + oldGuildHash + ".png?size=128";
+      require(
+          view.profileAvatar(otherGuild) == *otherGuild.guildAvatar,
+          "One server's avatar clear never changes another server's profile"
+      );
+      dispatch("READY", json::object());
+      require(
+          view.profileAvatar(oldProfile) == oldProfile.user.avatar
+              && view.profileAvatar(oldGuildProfile) == oldGuildProfile.user.avatar,
+          "Account replacement drops global and server avatar snapshots"
+      );
+      dispatch(
+          "READY",
+          json{
+              {"guilds", json::array({{{"id", "10"}}})},
+              {"merged_members", json::array({json::array({{{"user_id", "11"}, {"avatar", currentGuildHash}}})})}
+          }
+      );
+      require(
+          view.profileAvatar(oldGuildProfile) == currentGuildAvatar, "READY imports merged member avatars by server"
+      );
+      dispatch("GUILD_DELETE", json{{"id", "10"}, {"unavailable", true}});
+      require(
+          view.profileAvatar(oldGuildProfile) == currentGuildAvatar, "Temporary server unavailability retains avatars"
+      );
+      dispatch("GUILD_DELETE", json{{"id", "10"}});
+      require(
+          view.profileAvatar(oldGuildProfile) == oldGuildProfile.user.avatar,
+          "Leaving a server removes its cached member avatars"
+      );
+      dispatch(
+          "MESSAGE_CREATE",
+          json{
+              {"guild_id", "10"},
+              {"author", {{"id", "11"}, {"avatar", currentHash}}},
+              {"member", {{"avatar", currentGuildHash}}}
+          }
+      );
+      require(
+          view.profileAvatar(oldGuildProfile) == currentGuildAvatar && view.profileAvatar(oldProfile) == currentAvatar,
+          "Live message author and member avatars populate their independent scopes"
+      );
+      dispatch("GUILD_MEMBER_REMOVE", json{{"guild_id", "10"}, {"user", {{"id", "11"}}}});
+      require(view.profileAvatar(oldGuildProfile) == currentAvatar, "Member removal clears its stale server avatar");
+      dispatch(
+          "GUILD_MEMBER_LIST_UPDATE",
+          json{
+              {"guild_id", "10"},
+              {"ops",
+               json::array(
+                   {{{"op", "SYNC"},
+                     {"items",
+                      json::array(
+                          {{{"member", {{"user", {{"id", "11"}}}, {"avatar", currentGuildHash}}}},
+                           {{"member", {{"user", {{"id", "11"}}}, {"avatar", nullptr}}}}}
+                      )}}}
+               )}
+          }
+      );
+      require(
+          view.profileAvatar(oldGuildProfile) == currentAvatar,
+          "A later member-list avatar clear wins within one dispatch"
+      );
+    }
+
     api::RoleDirectory directory;
     directory.apply(
         api::parseRoleUpdates(

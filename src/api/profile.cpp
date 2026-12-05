@@ -54,6 +54,7 @@ namespace api {
     result.user = parseAccount(value.at("user"));
     if (!validSnowflake(result.user.id))
       throw std::runtime_error("Invalid profile user");
+    result.globalAvatar = result.user.avatar;
     if (result.user.bio.size() > 4096)
       result.user.bio.clear();
     if (result.user.pronouns.size() > 160)
@@ -132,10 +133,20 @@ namespace api {
           const auto& member = value["guild_member"];
           result.roles = parseMemberRoles(member);
           result.joinedAt = text(member, "joined_at", 64);
-          const auto avatar = text(member, "avatar", 64);
-          if (hash(avatar))
-            result.user.avatar =
-                "/guilds/" + result.guild + "/users/" + result.user.id + "/avatars/" + avatar + ".png?size=128";
+          if (const auto avatar = member.find("avatar"); avatar != member.end()) {
+            if (avatar->is_null() || (avatar->is_string() && avatar->get_ref<const std::string&>().empty()))
+              result.guildAvatar = "";
+            else if (avatar->is_string() && hash(avatar->get_ref<const std::string&>())) {
+              result.guildAvatar = "/guilds/"
+                  + result.guild
+                  + "/users/"
+                  + result.user.id
+                  + "/avatars/"
+                  + avatar->get_ref<const std::string&>()
+                  + ".png?size=128";
+              result.user.avatar = *result.guildAvatar;
+            }
+          }
           const auto cosmetics = parseUserCosmetics(member);
           if (cosmetics.decoration && !cosmetics.decoration->empty())
             result.decoration = *cosmetics.decoration;

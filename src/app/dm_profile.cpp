@@ -242,8 +242,8 @@ namespace app {
         theme::background, (P::avatarSize + P::gap) / 2
     );
     avatar(
-        *body, P::inset, P::avatarTop, P::avatarSize, user.avatar, name, user.id, profile.decoration,
-        layout::Frame{0, 0, frame.width, bodyHeight}
+        *body, P::inset, P::avatarTop, P::avatarSize, m_userDirectory.profileAvatar(profile), name, user.id,
+        profile.decoration, layout::Frame{0, 0, frame.width, bodyHeight}
     );
     auto presence = std::make_unique<Node>();
     presence->setPosition(

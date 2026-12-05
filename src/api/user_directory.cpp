@@ -1,5 +1,7 @@
 #include "api/user_directory.h"
 
+#include "api/profile.h"
+
 #include <charconv>
 #include <ctime>
 #include <iomanip>
@@ -11,10 +13,22 @@ namespace api {
     constexpr std::size_t maxUsers = 100000;
     constexpr std::size_t maximumActivities = 64, maximumStatusBytes = 512, maximumStatusEmojiBytes = 128;
     constexpr std::size_t maximumPresenceGuilds = 1000;
+    constexpr std::size_t maximumAvatarGuilds = 1000;
     constexpr int customActivityType = 4;
     std::string text(const nlohmann::json& value, const char* key) {
       const auto field = value.find(key);
       return field != value.end() && field->is_string() ? field->get<std::string>() : std::string{};
+    }
+    std::optional<std::string> avatarHash(const nlohmann::json& value) {
+      const auto avatar = value.find("avatar");
+      if (avatar == value.end())
+        return {};
+      if (avatar->is_null())
+        return std::string{};
+      if (!avatar->is_string())
+        return {};
+      const auto& hash = avatar->get_ref<const std::string&>();
+      return hash.empty() || validAssetHash(hash) ? std::optional(hash) : std::nullopt;
     }
   } // namespace
   std::optional<std::chrono::system_clock::time_point> muteDeadline(std::string_view text) {
@@ -174,6 +188,9 @@ namespace api {
       m_accounts.clear();
       m_cosmetics.clear();
       m_guildCosmetics.clear();
+      m_avatars.clear();
+      m_guildAvatars.clear();
+      m_guildAvatarCount = 0;
       m_statuses.clear();
       m_customStatuses.clear();
       m_activities.clear();
@@ -193,6 +210,8 @@ namespace api {
         mergeCosmetics(m_cosmetics[id], user.cosmetics);
       if (user.account && (m_accounts.contains(id) || m_accounts.size() < maxUsers))
         m_accounts[id] = *user.account;
+      if (user.avatar && (m_avatars.contains(id) || m_avatars.size() < maxUsers))
+        m_avatars[id] = *user.avatar;
       if (user.nickname || user.relationship || user.ignored)
         ++m_relationshipRevision;
       if (user.ignored && (m_ignored.contains(id) || m_ignored.size() < maxUsers)) {
@@ -226,6 +245,27 @@ namespace api {
       for (const auto& [id, patch] : users)
         if (validSnowflake(id) && (target.contains(id) || target.size() < maxUsers))
           mergeCosmetics(target[id], patch);
+    }
+    for (const auto& [guild, users] : update.guildAvatars) {
+      if (!validSnowflake(guild))
+        continue;
+      if (users.empty()) {
+        if (const auto at = m_guildAvatars.find(guild); at != m_guildAvatars.end()) {
+          m_guildAvatarCount -= at->second.size();
+          m_guildAvatars.erase(at);
+        }
+        continue;
+      }
+      if (!m_guildAvatars.contains(guild) && m_guildAvatars.size() >= maximumAvatarGuilds)
+        continue;
+      auto& target = m_guildAvatars[guild];
+      for (const auto& [id, avatar] : users) {
+        if (!validSnowflake(id) || (!target.contains(id) && m_guildAvatarCount >= maxUsers))
+          continue;
+        if (!target.contains(id))
+          ++m_guildAvatarCount;
+        target[id] = avatar;
+      }
     }
     for (const auto& [id, muted] : update.mutedChannels)
       if (validSnowflake(id) && (m_mutedChannels.contains(id) || m_mutedChannels.size() < maxUsers))
@@ -372,6 +412,9 @@ namespace api {
       const auto id = text(user, "id");
       if (validSnowflake(id) && (changes.users.contains(id) || changes.users.size() < maxUsers))
         mergeCosmetics(changes.users[id].cosmetics, parseUserCosmetics(user));
+      if (const auto avatar = avatarHash(user);
+          validSnowflake(id) && avatar && (changes.users.contains(id) || changes.users.size() < maxUsers))
+        changes.users[id].avatar = avatarPath(user);
       if (validSnowflake(id)
           && user.contains("username")
           && (changes.users.size() < maxUsers || changes.users.contains(id)))
@@ -626,16 +669,25 @@ namespace api {
         }
     } else if (type == "USER_GUILD_SETTINGS_UPDATE")
       notificationSettings(data);
-    const auto recordMember = [&](const nlohmann::json& member, const std::string& guild) {
+    const auto recordMember = [&](const nlohmann::json& member, const std::string& guild,
+                                  const nlohmann::json* fallbackUser = nullptr) {
       if (!member.is_object() || !validSnowflake(guild))
         return;
       const auto user = member.find("user");
-      if (user == member.end() || !user->is_object())
+      const auto* account = user != member.end() && user->is_object() ? &*user : fallbackUser;
+      const auto id = account ? text(*account, "id") : text(member, "user_id");
+      const auto memberId = text(member, "user_id");
+      if (!validSnowflake(id) || (!memberId.empty() && memberId != id))
         return;
-      const auto id = text(*user, "id");
-      if (!validSnowflake(id))
-        return;
-      recordTag(*user);
+      if (account)
+        recordTag(*account);
+      const auto avatar = type == "GUILD_MEMBER_REMOVE" ? std::optional(std::string{}) : avatarHash(member);
+      if (avatar
+          && (changes.guildAvatars.contains(guild) || changes.guildAvatars.size() < maximumAvatarGuilds)
+          && changes.guildAvatars[guild].size() < maxUsers) {
+        changes.guildAvatars[guild][id] =
+            avatar->empty() ? "" : "/guilds/" + guild + "/users/" + id + "/avatars/" + *avatar + ".png?size=128";
+      }
       auto patch = parseUserCosmetics(member);
       if (type == "GUILD_MEMBER_REMOVE")
         patch = {.decoration = "", .nameplate = ""};
@@ -661,10 +713,22 @@ namespace api {
         }
     };
     members(data);
+    if (type == "GUILD_DELETE" && (!data.contains("unavailable") || data["unavailable"] != true))
+      if (const auto guild = text(data, "id"); validSnowflake(guild))
+        changes.guildAvatars[guild].clear();
+    if (data.contains("member") && data.contains("author") && data["author"].is_object())
+      recordMember(data["member"], text(data, "guild_id"), &data["author"]);
     if (const auto guilds = data.find("guilds"); guilds != data.end() && guilds->is_array())
-      for (const auto& guild : *guilds)
-        if (guild.is_object())
-          members(guild);
+      for (std::size_t i = 0; i < guilds->size(); ++i)
+        if ((*guilds)[i].is_object()) {
+          members((*guilds)[i]);
+          if (data.contains("merged_members")
+              && data["merged_members"].is_array()
+              && i < data["merged_members"].size()
+              && data["merged_members"][i].is_array())
+            for (const auto& member : data["merged_members"][i])
+              recordMember(member, text((*guilds)[i], "id"));
+        }
     const auto recipients = [&](const nlohmann::json& channel) {
       if (const auto list = channel.find("recipients"); list != channel.end() && list->is_array())
         for (const auto& user : *list)
@@ -692,6 +756,18 @@ namespace api {
         }
       }
     return result;
+  }
+  std::string UserDirectory::profileAvatar(const UserProfile& profile) const {
+    const auto& id = profile.user.id;
+    auto global = profile.globalAvatar.empty() ? profile.user.avatar : profile.globalAvatar;
+    if (const auto at = m_avatars.find(id); at != m_avatars.end())
+      global = at->second;
+    if (profile.guild.empty())
+      return global;
+    if (const auto guild = m_guildAvatars.find(profile.guild); guild != m_guildAvatars.end())
+      if (const auto member = guild->second.find(id); member != guild->second.end())
+        return member->second.empty() ? global : member->second;
+    return profile.guildAvatar && !profile.guildAvatar->empty() ? *profile.guildAvatar : global;
   }
   std::vector<Account> UserDirectory::relatedUsers() const {
     std::vector<Account> result;

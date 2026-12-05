@@ -13,7 +13,8 @@
 
 namespace app {
   namespace {
-    api::UserProfile fixture(const std::string& id, bool longBio = false, bool privateProfile = false) {
+    api::UserProfile
+    fixture(const std::string& id, bool longBio = false, bool privateProfile = false, bool staleAvatar = false) {
       const auto name = id == "11" ? "Maya" : "Noah";
       std::string bio = "Native UI enthusiast. **Making things** and sharing ideas.";
       if (longBio)
@@ -25,7 +26,7 @@ namespace app {
                {{"id", id},
                 {"username", id == "11" ? "maya" : "noah"},
                 {"global_name", name},
-                {"avatar", "11111111111111111111111111111111"}}},
+                {"avatar", staleAvatar ? "33333333333333333333333333333333" : "11111111111111111111111111111111"}}},
               {"user_profile",
                {{"bio", bio},
                 {"pronouns", "they/them"},
@@ -126,6 +127,20 @@ namespace app {
             && hit.width > layout::Avatar::profile;
       });
     };
+    const auto currentAvatars = [&] {
+      const auto texture = m_images.at(fixture("11").user.avatar).texture.id;
+      int count = 0;
+      const auto inspect = [&](auto&& self, const Node& node) -> void {
+        if (node.type() == NodeType::Image
+            && node.width() == layout::Avatar::profile
+            && static_cast<const ImageNode&>(node).textureId() == texture)
+          ++count;
+        for (const auto& child : node.children())
+          self(self, *child);
+      };
+      inspect(inspect, *m_scene);
+      return count;
+    };
     const auto response = [&](const std::string& error = std::string{}, bool longBio = false, bool hidden = false) {
       if (!m_dmProfile.request)
         throw std::runtime_error(
@@ -135,7 +150,7 @@ namespace app {
       event.interaction = m_dmProfile.request;
       event.error = error;
       if (error.empty()) {
-        event.profile = fixture(m_dmProfile.user, longBio, hidden);
+        event.profile = fixture(m_dmProfile.user, longBio, hidden, m_demoInteractionStep == 1);
         event.account = event.profile->user;
       }
       interactionResult(event);
@@ -174,8 +189,10 @@ namespace app {
       inspect(inspect, *m_scene);
       require(headerAvatar, "The actual DM header paints the recipient avatar");
       firstRequest = *m_dmProfile.request;
+      m_userDirectory.consume("USER_UPDATE", Json{{"id", "11"}, {"avatar", "11111111111111111111111111111111"}});
       response();
     } else if (step == 1) {
+      require(currentAvatars() == 1, "A stale profile reply cannot replace the live avatar in the DM panel");
       require(
           m_dmProfile.data && textCount("Member since") == 1 && textCount("About me") == 1,
           "A matching global profile fills the identity and biography sections"
@@ -199,6 +216,7 @@ namespace app {
       );
       require(m_drafts["9001"] == "Keep this draft", "Opening the profile preserves the DM draft");
     } else if (step == 2) {
+      require(currentAvatars() == 2, "Opening the cached full profile keeps the live avatar on both surfaces");
       closeDialog();
     } else if (step == 3) {
       m_window.key({.symbol = XKB_KEY_u, .control = true});

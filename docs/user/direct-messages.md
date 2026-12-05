@@ -42,6 +42,10 @@ Profile information depends on what is available to your account. Private or
 unavailable profiles keep a basic identity visible. If loading fails, use the
 offered retry action.
 
+Profile pictures follow live avatar changes, including while a profile is open.
+Server-specific pictures stay separate from the picture used in DMs. An older
+profile reply does not replace a newer live picture.
+
 You can disable each type of [profile cosmetic](appearance.md#profile-cosmetics)
 separately without hiding the profile panel.
 

@@ -7,6 +7,7 @@
 #include <chrono>
 
 namespace api {
+  struct UserProfile;
   struct ChannelNotification {
     std::optional<int> level;
     std::optional<bool> muted;
@@ -30,6 +31,7 @@ namespace api {
     std::optional<UserCustomStatus> customStatus;
     std::optional<std::vector<rpc::Activity>> activities;
     UserCosmetics cosmetics;
+    std::optional<std::string> avatar;
   };
   struct UserUpdates {
     bool reset = false;
@@ -39,6 +41,9 @@ namespace api {
     bool relationshipsReset = false;
     std::map<std::string, std::map<std::string, UserCosmetics>> guildCosmetics;
     std::map<std::string, GuildNotification> guildNotifications;
+    // An empty server map removes its cached member avatars. An empty avatar
+    // within that map explicitly selects the member's global avatar.
+    std::map<std::string, std::map<std::string, std::string>> guildAvatars;
   };
 
   // Project only the edited target from a successful settings response. Mute
@@ -61,6 +66,7 @@ namespace api {
     UserCustomStatus customStatus(const std::string& user) const;
     std::vector<rpc::Activity> activities(const std::string& user) const;
     UserCosmetics cosmetics(const std::string& user, const std::string& guild = {}) const;
+    std::string profileAvatar(const UserProfile& profile) const;
     int relationship(const std::string& user) const;
     bool ignored(const std::string& user) const;
     std::vector<Account> relatedUsers() const;
@@ -78,6 +84,9 @@ namespace api {
   private:
     std::map<std::string, UserCosmetics> m_cosmetics;
     std::map<std::string, std::map<std::string, UserCosmetics>> m_guildCosmetics;
+    std::map<std::string, std::string> m_avatars;
+    std::map<std::string, std::map<std::string, std::string>> m_guildAvatars;
+    std::size_t m_guildAvatarCount = 0;
     std::map<std::string, std::string> m_names, m_statuses, m_globalStatuses;
     std::map<std::string, std::map<std::string, std::string>> m_guildStatuses;
     std::map<std::string, UserCustomStatus> m_customStatuses, m_globalCustomStatuses;

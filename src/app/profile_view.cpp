@@ -1,11 +1,13 @@
 #include "app/client_application.h"
 #include "app/theme.h"
 #include "render/core/texture_manager.h"
+#include "render/scene/image_node.h"
 #include "ui/controls/scrollbar.h"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -143,7 +145,7 @@ namespace app {
     const auto name = userName(user.id, user.name);
     avatar(
         root, x + Style::spaceRelaxed, y + bannerHeight - (Style::space2Xl + Style::spaceXxs), layout::Avatar::profile,
-        user.avatar, name, user.id, profile.decoration, layout::Frame{x, y, width, height}
+        m_userDirectory.profileAvatar(profile), name, user.id, profile.decoration, layout::Frame{x, y, width, height}
     );
     auto presence = std::make_unique<Node>();
     presence->setPosition(x + 87, y + bannerHeight + (Style::space2Xl - Style::spaceXxs));
@@ -516,6 +518,8 @@ namespace app {
         throw std::runtime_error(message);
     };
     const auto step = m_demoInteractionStep++;
+    const std::string currentAvatarHash = "44444444444444444444444444444444";
+    const auto currentAvatar = "/guilds/" + m_guildId + "/users/11/avatars/" + currentAvatarHash + ".png?size=128";
     auto action = [&](Action kind) {
       const auto at = std::ranges::find(m_hits, kind, &Hit::action);
       require(at != m_hits.end(), "Profile action must have a visible hit region");
@@ -527,8 +531,37 @@ namespace app {
           m_dialogKind == "profile" && !m_dialogPending && m_dialogBounds.width <= 370 && !m_profileExpanded,
           "Profiles open as a compact card with bounded geometry"
       );
+      const auto size = static_cast<int>(layout::Avatar::profile);
+      const std::vector<unsigned char> pixels(size * size * 4, 255);
+      m_images[currentAvatar].texture = m_window.context().textureManager().loadFromRgba(pixels.data(), size, size);
+      m_userDirectory.consume(
+          "GUILD_MEMBER_UPDATE",
+          nlohmann::json{{"guild_id", m_guildId}, {"user", {{"id", "11"}}}, {"avatar", currentAvatarHash}}
+      );
+      auto staleProfile = m_profileCard;
+      staleProfile.globalAvatar =
+          api::avatarPath(nlohmann::json{{"id", "11"}, {"avatar", "11111111111111111111111111111111"}});
+      staleProfile.guildAvatar =
+          "/guilds/" + m_guildId + "/users/11/avatars/33333333333333333333333333333333.png?size=128";
+      staleProfile.user.avatar = *staleProfile.guildAvatar;
+      api::Event stale;
+      stale.interaction = m_dialogAction;
+      stale.profile = std::move(staleProfile);
+      stale.account = stale.profile->user;
+      interactionResult(stale);
       action(Action::ProfileExpand);
     } else if (step == 1) {
+      bool current = false;
+      const auto inspect = [&](auto&& self, const Node& node) -> void {
+        if (node.type() == NodeType::Image
+            && node.width() == layout::Avatar::profile
+            && static_cast<const ImageNode&>(node).textureId() == m_images.at(currentAvatar).texture.id)
+          current = true;
+        for (const auto& child : node.children())
+          self(self, *child);
+      };
+      inspect(inspect, *m_scene);
+      require(current, "A stale profile reply cannot replace the live server avatar painted by the popout");
       require(
           m_profileExpanded && m_widgets.contains("profile-scrollbar"),
           "Long biographies expand inside a retained scrolling viewport"

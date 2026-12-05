@@ -20,6 +20,9 @@ namespace api {
     bool privateProfile = false;
     std::optional<ProfileEffect> effect;
     std::optional<ProfileFrame> frame;
+    std::string globalAvatar;
+    // Missing means unknown; empty means this server uses the global avatar.
+    std::optional<std::string> guildAvatar;
   };
   // Whitelist presentation data only. Authentication/analytics fields never
   // leave the REST worker, and all image paths are fixed Discord CDN routes.

@@ -18,6 +18,7 @@
 #include "text-input-unstable-v3-client-protocol.h"
 #include "ui/style.h"
 #include "viewporter-client-protocol.h"
+#include "wayland/clipboard_offer.h"
 #include "wayland/file_drop.h"
 #include "wayland/text_input_service.h"
 #include "xdg-activation-v1-client-protocol.h"
@@ -111,7 +112,7 @@ namespace app {
     struct Offer {
       wl_data_offer* handle;
       Impl* owner;
-      std::string mime, imageMime;
+      wayland::ClipboardOffer formats;
       bool uris = false, claimed = false;
       std::uint32_t action = 0;
     };
@@ -521,13 +522,7 @@ namespace app {
                           auto& item = *static_cast<Offer*>(data);
                           if (std::strcmp(mime, "text/uri-list") == 0)
                             item.uris = true;
-                          if (std::strcmp(mime, "text/plain;charset=utf-8") == 0
-                              || (item.mime.empty() && std::strcmp(mime, "text/plain") == 0))
-                            item.mime = mime;
-                          if (std::strcmp(mime, "image/png") == 0
-                              || (item.imageMime.empty()
-                                  && (std::strcmp(mime, "image/jpeg") == 0 || std::strcmp(mime, "image/webp") == 0)))
-                            item.imageMime = mime;
+                          item.formats.add(mime);
                         },
                     .source_actions = [](void*, wl_data_offer*, std::uint32_t) {},
                     .action =
@@ -595,7 +590,11 @@ namespace app {
       for (;;) {
         const auto count = ::read(pasteFd, bytes, sizeof(bytes));
         if (count > 0) {
-          if (pasteText.size() + count > 20 * 1024 * 1024) {
+          constexpr std::size_t maximumClipboardBytes = 20 * 1024 * 1024;
+          const auto maximum = wayland::ClipboardOffer::isFileList(pasteMime)
+              ? wayland::ClipboardOffer::maximumFileListBytes
+              : maximumClipboardBytes;
+          if (pasteText.size() + count > maximum) {
             ::close(pasteFd);
             pasteFd = -1;
             pasteText.clear();
@@ -1151,16 +1150,24 @@ namespace app {
     }
   }
 
-  void Window::paste(bool images) {
-    if (!m->selection || m->pasteFd >= 0)
+  void Window::paste(bool attachments) {
+    if (m->pasteFd >= 0)
+      ::close(std::exchange(m->pasteFd, -1));
+    m->pasteText.clear();
+    m->pasteMime.clear();
+    if (!m->selection)
       return;
-    const auto mime = images && !m->selection->imageMime.empty() ? m->selection->imageMime : m->selection->mime;
+    const auto mime = m->selection->formats.preferred(attachments);
     if (mime.empty())
       return;
     int descriptors[2];
     if (pipe2(descriptors, O_CLOEXEC) != 0)
       return;
-    fcntl(descriptors[0], F_SETFL, O_NONBLOCK);
+    if (fcntl(descriptors[0], F_SETFL, O_NONBLOCK) < 0) {
+      ::close(descriptors[0]);
+      ::close(descriptors[1]);
+      return;
+    }
     m->pasteFd = descriptors[0];
     m->pasteText.clear();
     m->pasteMime = mime;

@@ -974,7 +974,10 @@ namespace app {
     m_dialogAction = request;
   }
   void ClientApplication::contextAction(Action action) {
-    if (action == Action::CreatePoll || action == Action::RecordVoiceMessage || action == Action::PasteClipboard) {
+    if (action == Action::CreatePoll
+        || action == Action::RecordVoiceMessage
+        || action == Action::PasteClipboard
+        || action == Action::UploadFiles) {
       const auto channel = m_contextChannel;
       closeContext();
       if (channel == m_channelId)

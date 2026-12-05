@@ -1,5 +1,7 @@
 #include "app/file_picker.h"
 
+#include "wayland/clipboard_offer.h"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -282,9 +284,8 @@ namespace app {
       g_cancellable_cancel(m_active);
   }
   std::vector<std::string> FilePicker::parseUriList(std::string_view text, std::size_t maximumFiles) {
-    constexpr std::size_t maximumUriListBytes = 256 * 1024;
     constexpr std::size_t maximumUriBytes = 16384;
-    if (text.size() > maximumUriListBytes || text.contains('\0'))
+    if (text.size() > wayland::ClipboardOffer::maximumFileListBytes || text.contains('\0'))
       return {};
     std::vector<std::string> uris;
     while (!text.empty()) {
@@ -326,8 +327,9 @@ namespace app {
     }
     return result;
   }
-  void
-  FilePicker::receiveFiles(std::uint64_t id, std::string uriList, std::size_t maximumFiles, std::size_t maximumTotal) {
+  void FilePicker::receiveFiles(
+      std::uint64_t id, std::string uriList, std::size_t maximumFiles, std::size_t maximumTotal, std::string mime
+  ) {
     cancel();
     {
       std::lock_guard lock(m_mutex);
@@ -338,7 +340,8 @@ namespace app {
           .multiple = true,
           .maximumFiles = std::min(maximumFiles, maximumSelectedFiles),
           .maximumTotal = std::min(maximumTotal, maximumSavedBytes),
-          .uriList = std::move(uriList)
+          .uriList = std::move(uriList),
+          .fileListMime = std::move(mime)
       };
     }
     m_condition.notify_all();
@@ -390,9 +393,10 @@ namespace app {
       }
       PickedFile result;
       if (request.uriList) {
-        const auto uris = parseUriList(*request.uriList, request.maximumFiles);
+        const auto list = wayland::ClipboardOffer::fileList(*request.uriList, request.fileListMime);
+        const auto uris = list ? parseUriList(*list, request.maximumFiles) : std::vector<std::string>{};
         if (uris.empty())
-          result.error = "Drop local files within the available attachment count.";
+          result.error = "Choose local files within the available attachment count.";
         else
           result = readFiles(uris, request.types, request.maximum, request.maximumTotal, cancellation);
       } else if (request.saving && (request.bytes.empty() || request.bytes.size() > maximumSavedBytes))

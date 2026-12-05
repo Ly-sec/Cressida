@@ -108,6 +108,29 @@ namespace app {
     m_window.invalidate();
     return true;
   }
+  void ClientApplication::receiveComposerFiles(std::uint64_t request, std::string files, std::string mime) {
+    if (!request || request != m_composerFileRequest)
+      return;
+    if (!canChooseFiles()
+        || m_composerFileSession != m_session
+        || m_composerFileChannel != m_channelId
+        || m_composerFileGuild != (m_dmMode ? "" : m_guildId)) {
+      cancelComposerFiles();
+      return;
+    }
+    std::size_t bytes = 0;
+    for (const auto& attachment : m_attachments[m_channelId])
+      bytes += attachment.upload.bytes.size();
+    if (m_attachments[m_channelId].size() >= api::maximumUploads || bytes >= api::maxUploadBytes) {
+      PickedFile result{.request = request, .error = "Remove an attachment before adding more files."};
+      composerFilesResult(result);
+      return;
+    }
+    m_filePicker.receiveFiles(
+        request, std::move(files), api::maximumUploads - m_attachments[m_channelId].size(), api::maxUploadBytes - bytes,
+        std::move(mime)
+    );
+  }
   std::string ClientApplication::serverSettingsScope() const {
     if (!m_serverSettings.open)
       return {};

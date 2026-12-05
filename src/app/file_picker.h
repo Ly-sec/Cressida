@@ -39,7 +39,10 @@ namespace app {
         std::size_t maximumTotal = maximumSelectionBytes
     );
     void cancel();
-    void receiveFiles(std::uint64_t request, std::string uriList, std::size_t maximumFiles, std::size_t maximumTotal);
+    void receiveFiles(
+        std::uint64_t request, std::string uriList, std::size_t maximumFiles, std::size_t maximumTotal,
+        std::string mime = "text/uri-list"
+    );
     static std::vector<std::string> parseUriList(std::string_view text, std::size_t maximumFiles);
     static PickedFile readFiles(
         const std::vector<std::string>& uris, std::span<const std::string> types, std::size_t maximum,
@@ -70,6 +73,7 @@ namespace app {
       std::string name;
       std::vector<std::uint8_t> bytes;
       std::optional<std::string> uriList;
+      std::string fileListMime;
     };
     void run(std::stop_token stop);
     process::WakeEvent m_wake;

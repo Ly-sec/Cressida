@@ -9,9 +9,15 @@
 #include <GLES3/gl3.h>
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <linux/input-event-codes.h>
+#include <poll.h>
 #include <stdexcept>
+#include <unistd.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 namespace app {
@@ -941,7 +947,23 @@ namespace app {
           ),
           "The composer menu offers working file selection"
       );
-      pickComposerFiles();
+    } else if (step == 16) {
+      const auto at =
+          std::ranges::find(m_contextEntries, static_cast<int>(Action::UploadFiles), &ContextMenuControlEntry::id);
+      require(m_contextControl && at != m_contextEntries.end(), "Upload Files has a mounted menu row");
+      const auto index = at - m_contextEntries.begin();
+      const auto x = m_contextBounds.x + m_contextBounds.width / 2;
+      const auto y = m_contextBounds.y
+          + (m_contextControl->rowTop(index) + m_contextControl->rowBottom(index)) / 2
+          - m_contextScroll
+          + m_window.titlebarHeight()
+          - layout::Window::titlebarHeight;
+      m_window.motion(x, y);
+      m_window.click(x, y, BTN_LEFT);
+      m_window.released();
+      require(
+          !m_contextOpen && m_composerFileRequest, "Clicking the actual Upload Files row dispatches a chooser request"
+      );
       PickedFile selected{.request = m_composerFileRequest};
       selected.files = {
           {.mime = "application/pdf", .name = "report.pdf", .bytes = {'%', 'P', 'D', 'F', 0}},
@@ -953,7 +975,7 @@ namespace app {
       );
       focusControl("composer");
       pasteControl("composer", "Caption");
-    } else if (step == 16) {
+    } else if (step == 17) {
       require(
           sceneContains("report.pdf", false) && sceneContains("clip.ogg", false),
           "Native file cards show document and audio filenames"
@@ -996,7 +1018,7 @@ namespace app {
           m_composerFileRequest == 0 && m_attachments[m_channelId].size() == 2,
           "Drop errors use the same staged-file flow without changing the existing draft"
       );
-    } else if (step == 17) {
+    } else if (step == 18) {
       m_account.premiumType = 2;
       const auto original = std::string(9000, 'x') + "\n🌿";
       focusControl("composer");
@@ -1028,7 +1050,7 @@ namespace app {
           m_drafts[m_channelId] == original && m_attachments[m_channelId].size() == 2,
           "Text-file restoration returns editable text without staging a duplicate generated attachment"
       );
-    } else if (step == 18) {
+    } else if (step == 19) {
       focusControl("composer");
       m_inputs.at("composer")->selectAll();
       pasteControl("composer", std::string(api::premiumMessageCharacterLimit, 'p'));
@@ -1059,7 +1081,7 @@ namespace app {
               && m_drafts[m_channelId].size() == api::messageCharacterLimit + 1,
           "A generated eleventh attachment is rejected while preserving every file and the entire text draft"
       );
-    } else if (step == 19) {
+    } else if (step == 20) {
       const auto remove = std::ranges::find(m_hits, Action::RemoveAttachment, &Hit::action);
       require(remove != m_hits.end(), "Generic files remain removable after a rejected send");
       activate(*remove);
@@ -1082,7 +1104,88 @@ namespace app {
           "Freeing one slot allows the long-text attachment to join the selected files"
       );
       clearOutgoing();
-      std::clog << "Offline outgoing files, long text, drop fences, emoji links, recovery and cleanup passed\n";
+    } else if (step == 21) {
+      struct Files {
+        std::filesystem::path directory;
+        Files() {
+          char pattern[] = "/tmp/cressida-clipboard-replay-XXXXXX";
+          const auto* path = mkdtemp(pattern);
+          if (!path)
+            throw std::runtime_error("Create private clipboard replay files");
+          directory = path;
+        }
+        ~Files() {
+          std::error_code ignored;
+          std::filesystem::remove_all(directory, ignored);
+        }
+      } files;
+      const auto video = files.directory / "copied-video.mp4";
+      const auto document = files.directory / "copied-document.pdf";
+      const std::vector<std::uint8_t> videoBytes{0, 0, 0, 24, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm',
+                                                 0, 0, 0, 0,  'i', 's', 'o', 'm', 'm', 'p', '4', '2'};
+      {
+        std::ofstream out(video, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(videoBytes.data()), videoBytes.size());
+      }
+      {
+        std::ofstream out(document, std::ios::binary);
+        out << "%PDF-1.7\nPrivate clipboard fixture\n";
+      }
+      const auto list = "file://" + video.string() + "\nfile://" + document.string() + "\n";
+      focusControl("composer");
+      pasteControl("composer", "Keep this caption");
+      const auto pasteFiles = [&](std::string value, const char* mime) {
+        onKey({XKB_KEY_v, {}, true});
+        require(m_pasteAttachments && m_pasteInput == "composer", "Ctrl+V requests composer attachments");
+        const auto preview = std::exchange(m_demo, false);
+        const auto dm = std::exchange(m_dmMode, true);
+        m_window.pasted(std::move(value), mime);
+        require(m_composerFileRequest, "A copied file list starts the bounded file worker");
+        pollfd wake{m_filePicker.eventFd(), POLLIN, 0};
+        require(::poll(&wake, 1, 2000) > 0, "The clipboard file worker returns through its owning-loop wake");
+        drainServerSettingsUploads();
+        m_dmMode = dm;
+        m_demo = preview;
+        require(!m_composerFileRequest, "The clipboard result consumes its captured file request");
+      };
+      pasteFiles("copy\n" + list, "x-special/gnome-copied-files");
+      require(
+          m_attachments[m_channelId].size() == 2
+              && m_attachments[m_channelId][0].upload.filename == "copied-video.mp4"
+              && m_attachments[m_channelId][0].upload.mime == "video/mp4"
+              && m_attachments[m_channelId][0].upload.bytes == videoBytes
+              && m_drafts[m_channelId] == "Keep this caption"
+              && m_pendingSends.empty(),
+          "Pasted video and documents preserve their bytes and caption without sending"
+      );
+      pasteFiles(list, "text/uri-list");
+      pasteFiles("cut\nfile://" + video.string(), "x-special/gnome-copied-files");
+      require(
+          m_attachments[m_channelId].size() == 5 && std::filesystem::exists(video) && std::filesystem::exists(document),
+          "File clipboard operations always keep the original files"
+      );
+      onKey({XKB_KEY_v, {}, true, true});
+      require(!m_pasteAttachments && m_pasteAsPlainText, "Ctrl+Shift+V requests only plain text");
+      m_window.pasted("file://" + video.string(), "text/plain");
+      require(
+          m_attachments[m_channelId].size() == 5 && m_drafts[m_channelId].starts_with("Keep this captionfile://"),
+          "Pasting a path as text never reads another local file"
+      );
+      onKey({XKB_KEY_v, {}, true});
+      const auto channel = std::exchange(m_channelId, "clipboard-stale-destination");
+      m_window.pasted(list, "text/uri-list");
+      m_channelId = channel;
+      require(
+          !m_composerFileRequest && m_attachments[m_channelId].size() == 5,
+          "A late clipboard response cannot attach files after navigation"
+      );
+      send();
+      require(
+          m_pendingSends.size() == 1 && m_pendingSends.begin()->second.preview.attachments.size() == 5,
+          "Pasted files use the ordinary outgoing attachment queue"
+      );
+      clearOutgoing();
+      std::clog << "Offline outgoing files, native upload menu, clipboard files, long text and recovery passed\n";
     }
     m_window.invalidate();
   }

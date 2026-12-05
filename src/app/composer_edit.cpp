@@ -233,8 +233,10 @@ namespace app {
     m_window.invalidate();
   }
 
-  void ClientApplication::beginInputPaste(const std::string& id, bool images, bool captureSelection, bool plainText) {
+  void
+  ClientApplication::beginInputPaste(const std::string& id, bool attachments, bool captureSelection, bool plainText) {
     m_pasteAsPlainText = plainText;
+    m_pasteAttachments = attachments;
     m_pasteEditTarget =
         captureSelection || id == "composer" || id == "message-edit" ? captureInputEdit(id) : std::nullopt;
     m_pasteInput = id;
@@ -245,7 +247,7 @@ namespace app {
     m_pasteConnected = m_connected;
     m_pasteSession = m_session;
     m_pasteChannel = m_channelId;
-    m_window.paste(images);
+    m_window.paste(attachments);
   }
 
   bool ClientApplication::composerEditKey(const Key& key) {

@@ -37,6 +37,7 @@
 #include "ui/controls/scrollbar.h"
 #include "ui/palette.h"
 #include "voice/stream_audio.h"
+#include "wayland/clipboard_offer.h"
 
 #include <algorithm>
 #include <cctype>
@@ -169,24 +170,7 @@ namespace app {
         composerFilesResult(result);
         return;
       }
-      if (!canChooseFiles()
-          || m_composerFileSession != m_session
-          || m_composerFileChannel != m_channelId
-          || m_composerFileGuild != (m_dmMode ? "" : m_guildId)) {
-        m_composerFileRequest = 0;
-        return;
-      }
-      std::size_t bytes = 0;
-      for (const auto& attachment : m_attachments[m_channelId])
-        bytes += attachment.upload.bytes.size();
-      if (m_attachments[m_channelId].size() >= api::maximumUploads || bytes >= api::maxUploadBytes) {
-        PickedFile result{.request = request, .error = "Remove an attachment before adding more files."};
-        composerFilesResult(result);
-        return;
-      }
-      m_filePicker.receiveFiles(
-          request, std::move(uris), api::maximumUploads - m_attachments[m_channelId].size(), api::maxUploadBytes - bytes
-      );
+      receiveComposerFiles(request, std::move(uris));
     };
     m_window.motion = [this](float x, float y) {
       m_pointerX = x;
@@ -588,8 +572,15 @@ namespace app {
           return;
       }
       if (mime == "error") {
-        m_status = "Clipboard transfer failed or exceeded 20 MiB.";
+        m_status = "Clipboard transfer failed or exceeded its size limit.";
         m_window.invalidate();
+        return;
+      }
+      if (wayland::ClipboardOffer::isFileList(mime)) {
+        if (!m_pasteAttachments || m_pasteAsPlainText || !m_connected || m_demo)
+          return;
+        pickComposerFiles(false);
+        receiveComposerFiles(m_composerFileRequest, std::move(bytes), std::move(mime));
         return;
       }
       if (mime.starts_with("text/plain")) {
@@ -5966,6 +5957,8 @@ namespace app {
       m_pasteConnected = m_connected;
       m_pasteSession = m_session;
       m_pasteChannel = m_channelId;
+      m_pasteAttachments = m_connected && !key.shift;
+      m_pasteAsPlainText = key.shift;
       if (m_fieldFocused)
         m_window.paste(m_connected && !key.shift);
       return;

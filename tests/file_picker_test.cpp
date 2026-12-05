@@ -1,4 +1,5 @@
 #include "app/file_picker.h"
+#include "wayland/clipboard_offer.h"
 
 #include <algorithm>
 #include <array>
@@ -139,8 +140,9 @@ namespace {
     GDBusNodeInfo* info = nullptr;
     guint object = 0;
     guint response = 0;
-    bool valid = false;
+    bool valid = false, opening = false;
     std::string destination;
+    std::vector<std::string> destinations;
     SavePortal() {
       g_test_dbus_up(bus);
       connection = g_dbus_connection_new_for_address_sync(
@@ -155,6 +157,8 @@ namespace {
           R"XML(<node><interface name="org.freedesktop.portal.FileChooser">
         <method name="SaveFile"><arg type="s" direction="in"/><arg type="s" direction="in"/>
           <arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
+        <method name="OpenFile"><arg type="s" direction="in"/><arg type="s" direction="in"/>
+          <arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
         </interface></node>)XML",
           nullptr
       );
@@ -164,26 +168,44 @@ namespace {
                             gpointer data) {
             auto& portal = *static_cast<SavePortal*>(data);
             const gchar *parent, *title, *token = nullptr, *name = nullptr, *accept = nullptr;
-            gboolean modal = false;
+            gboolean modal = false, multiple = false;
             GVariant* options;
             g_variant_get(parameters, "(&s&s@a{sv})", &parent, &title, &options);
             g_variant_lookup(options, "handle_token", "&s", &token);
             g_variant_lookup(options, "current_name", "&s", &name);
             g_variant_lookup(options, "accept_label", "&s", &accept);
             g_variant_lookup(options, "modal", "b", &modal);
+            g_variant_lookup(options, "multiple", "b", &multiple);
             auto* filters = g_variant_lookup_value(options, "filters", G_VARIANT_TYPE("a(sa(us))"));
-            portal.valid = std::string_view(method) == "SaveFile"
-                && std::string_view(title) == "Save Image"
-                && parent
-                && !*parent
-                && token
-                && name
-                && std::string_view(name) == "original.png"
-                && accept
-                && std::string_view(accept) == "Save Image"
-                && modal
-                && filters
-                && g_variant_n_children(filters) == 1;
+            portal.valid =
+                parent && !*parent && token && accept && modal && filters && g_variant_n_children(filters) == 1;
+            if (portal.opening) {
+              portal.valid = portal.valid
+                  && std::string_view(method) == "OpenFile"
+                  && std::string_view(title) == "Choose message attachments"
+                  && !name
+                  && multiple
+                  && accept
+                  && std::string_view(accept) == "Choose Files";
+              if (filters && g_variant_n_children(filters) == 1) {
+                GVariant* choices = nullptr;
+                const gchar* label = nullptr;
+                g_variant_get_child(filters, 0, "(&s@a(us))", &label, &choices);
+                guint kind = 1;
+                const gchar* pattern = nullptr;
+                if (g_variant_n_children(choices) == 1)
+                  g_variant_get_child(choices, 0, "(u&s)", &kind, &pattern);
+                portal.valid = portal.valid && kind == 0 && pattern && std::string_view(pattern) == "*";
+                g_variant_unref(choices);
+              }
+            } else
+              portal.valid = portal.valid
+                  && std::string_view(method) == "SaveFile"
+                  && std::string_view(title) == "Save Image"
+                  && name
+                  && std::string_view(name) == "original.png"
+                  && accept
+                  && std::string_view(accept) == "Save Image";
             if (filters)
               g_variant_unref(filters);
             std::string owner(sender);
@@ -194,8 +216,13 @@ namespace {
             g_dbus_method_invocation_return_value(invocation, g_variant_new("(o)", path.c_str()));
             GVariantBuilder results;
             g_variant_builder_init(&results, G_VARIANT_TYPE_VARDICT);
-            const gchar* uris[] = {portal.destination.c_str(), nullptr};
-            g_variant_builder_add(&results, "{sv}", "uris", g_variant_new_strv(uris, -1));
+            std::vector<const gchar*> uris;
+            for (const auto& uri : portal.destinations)
+              uris.push_back(uri.c_str());
+            if (uris.empty())
+              uris.push_back(portal.destination.c_str());
+            uris.push_back(nullptr);
+            g_variant_builder_add(&results, "{sv}", "uris", g_variant_new_strv(uris.data(), -1));
             g_dbus_connection_emit_signal(
                 connection, sender, path.c_str(), "org.freedesktop.portal.Request", "Response",
                 g_variant_new("(u@a{sv})", portal.response, g_variant_builder_end(&results)), nullptr
@@ -228,6 +255,32 @@ namespace {
 
 int main() {
   try {
+    {
+      wayland::ClipboardOffer offer;
+      for (const auto mime :
+           {"text/plain", "image/jpeg", "x-special/gnome-copied-files", "image/png", "text/uri-list",
+            "text/plain;charset=utf-8"})
+        offer.add(mime);
+      require(
+          offer.preferred(true) == "text/uri-list" && offer.preferred(false) == "text/plain;charset=utf-8",
+          "File pastes prefer original file lists over thumbnails while plain-text pastes stay text"
+      );
+      wayland::ClipboardOffer gnome;
+      gnome.add("x-special/gnome-copied-files");
+      require(
+          gnome.preferred(true) == "x-special/gnome-copied-files" && gnome.preferred(false).empty(),
+          "A file-only clipboard works without a text or image flavor"
+      );
+      wayland::ClipboardOffer image;
+      image.add("image/webp");
+      image.add("image/png");
+      require(image.preferred(true) == "image/png", "Image-only clipboard pastes retain PNG preference");
+      require(
+          !wayland::ClipboardOffer::fileList("move\nfile:///tmp/file", "x-special/gnome-copied-files")
+              && !wayland::ClipboardOffer::fileList("file:///tmp/file", "text/plain"),
+          "Unknown operations and ordinary path text cannot become file reads"
+      );
+    }
     TemporaryDirectory directory;
     const std::vector<std::string> images{"image/png", "image/jpeg", "image/gif", "image/webp"};
     std::vector<std::uint8_t> png{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 'I',  'H',  'D',  'R', 0,
@@ -309,6 +362,23 @@ int main() {
               && received.files[1].bytes == std::vector<std::uint8_t>(text.begin(), text.end()),
           "The real drop worker reads exact image and text bytes without opening a desktop portal"
       );
+      for (const auto operation : {"copy\n", "cut\n"}) {
+        dropped.receiveFiles(
+            19, std::string(operation) + uri(selected) + "\n" + uri(mislabeled), 2, png.size() + text.size(),
+            "x-special/gnome-copied-files"
+        );
+        received = waitForResult(dropped);
+        require(
+            received.request == 19
+                && received.error.empty()
+                && received.files.size() == 2
+                && received.files[0].bytes == png
+                && received.files[1].name == "plain-text.png"
+                && std::filesystem::exists(selected)
+                && std::filesystem::exists(mislabeled),
+            "File-manager copy and cut lists read exact local files without removing their sources"
+        );
+      }
       dropped.receiveFiles(18, "file://remote.invalid/tmp/file\n", 2, 512);
       received = waitForResult(dropped);
       require(
@@ -489,6 +559,34 @@ int main() {
               && app::FilePicker::readSelection(uri(target), images, png.size()).bytes == png,
           "A private SaveFile portal receives the suggested filename/filter and writes the selected destination"
       );
+      portal.opening = true;
+      portal.destinations = {uri(selected), uri(mislabeled)};
+      picker.open(20, "Choose message attachments", {"*/*"}, 512, true, 2, 1024);
+      result = waitForResult(picker);
+      require(
+          portal.valid
+              && result.request == 20
+              && result.error.empty()
+              && result.files.size() == 2
+              && result.files[0].bytes == png
+              && result.files[1].mime == "text/plain",
+          "The real OpenFile portal accepts the multiple-file wildcard filter and returns exact files"
+      );
+      picker.open(21, "Choose message attachments", {"*/*"}, 512, true, 1, 1024);
+      result = waitForResult(picker);
+      require(
+          result.request == 21 && !result.error.empty() && result.files.empty(),
+          "An over-limit native chooser response cannot stage a partial selection"
+      );
+      portal.response = 1;
+      picker.open(22, "Choose message attachments", {"*/*"}, 512, true, 2, 1024);
+      result = waitForResult(picker);
+      require(
+          result.request == 22 && result.cancelled && result.files.empty(),
+          "Cancelling OpenFile publishes no selected files"
+      );
+      portal.opening = false;
+      portal.destinations.clear();
       std::filesystem::remove(target);
       portal.response = 1;
       picker.save(16, "original.png", "image/png", png);

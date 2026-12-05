@@ -68,7 +68,7 @@ namespace app {
     void invalidate();
     void setUiScale(float scale);
     float uiScale() const;
-    void paste(bool images = false);
+    void paste(bool attachments = false);
     void copy(std::string bytes, std::string mime = "text/plain;charset=utf-8");
     int width() const;
     int height() const;

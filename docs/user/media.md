@@ -26,8 +26,14 @@ draft. Changing conversations or losing attachment permission discards an
 unfinished selection. Unconfirmed sends offer **Restore** to recover the
 original draft and files.
 
-To paste an image, focus the composer and press **Ctrl+V**. PNG, JPEG and WebP
-clipboard images still use the same review and send flow.
+To paste files, copy them in your file manager, focus the composer and press
+**Ctrl+V**, or choose **+ > Paste from Clipboard**. Videos, documents and mixed
+file selections use the same limits and review flow as the chooser. Pasting
+always keeps the original files, including files marked for cutting.
+
+PNG, JPEG and WebP images copied from an image app can also be pasted directly.
+Use **Ctrl+Shift+V** or **Paste as plain text** in the composer's right-click
+menu to request text instead. Pasting ordinary path text does not upload a file.
 
 Long text can be sent as a generated `message.txt` attachment; see
 [Send a message](chat.md#send-a-message). This file counts toward the same

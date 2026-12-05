@@ -589,6 +589,7 @@ namespace app {
     void pickComposerFiles(bool chooser = true);
     void cancelComposerFiles();
     bool composerFilesResult(PickedFile& result);
+    void receiveComposerFiles(std::uint64_t request, std::string files, std::string mime = "text/uri-list");
     void openPoll();
     struct ForwardDestination {
       std::string guild, channel, name, detail, avatar;
@@ -1080,7 +1081,8 @@ namespace app {
     void applyComposerFormat(const InputEditTarget& target, std::size_t index);
     bool composerEditKey(const Key& key);
     void drawComposerFormatting(Node& root, float width, float height);
-    void beginInputPaste(const std::string& id, bool images, bool captureSelection = false, bool plainText = false);
+    void
+    beginInputPaste(const std::string& id, bool attachments, bool captureSelection = false, bool plainText = false);
     void openComposerLink(const InputEditTarget& target);
     void drawComposerLink(Node& root, float width, float height);
     void submitComposerLink();
@@ -1089,7 +1091,7 @@ namespace app {
       std::string label, url;
     };
     std::optional<ComposerLink> m_composerLink;
-    bool m_pasteAsPlainText = false;
+    bool m_pasteAsPlainText = false, m_pasteAttachments = false;
     void prepareComposerEditDemo();
     void demoComposerEditStep();
     std::optional<InputEditTarget> m_inputEditMenu, m_composerFormatTarget, m_pasteEditTarget;
@@ -1971,7 +1973,7 @@ namespace app {
     void drawMessageSecurity(Node& root, float width, float height);
     void demoOutgoingStep();
     static constexpr int permissionsReplayFrames = 16;
-    static constexpr int outgoingReplayFrames = 20;
+    static constexpr int outgoingReplayFrames = 22;
     std::vector<std::string> m_demoOutgoingNonces;
     std::uint32_t m_demoOutgoingTexture = 0;
     struct ViewerImage {

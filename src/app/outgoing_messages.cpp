@@ -372,8 +372,7 @@ namespace app {
       pending.draft.clear();
       pending.mentions.clear();
     }
-    if (pending.completed)
-      m_pendingSends.erase(found);
+    m_pendingSends.erase(found);
     m_sending = std::ranges::any_of(m_pendingSends, [](const auto& entry) {
       return !entry.second.completed && entry.second.confirmed.empty();
     });
@@ -678,6 +677,10 @@ namespace app {
       message.avatar = "guild-avatar";
       confirmOutgoing(message);
       require(message.reply->available, "Live confirmation preserves the reply preview snapshot");
+      require(
+          !m_pendingSends.contains(message.nonce),
+          "Gateway confirmation frees the send queue slot before the HTTP result arrives"
+      );
       upsertMessage(message);
       require(glIsTexture(m_demoOutgoingTexture) == GL_FALSE, "First confirmation releases the upload texture");
       api::Event lateError{.operation = api::Operation::Send, .resource = m_channelId};

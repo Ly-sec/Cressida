@@ -455,6 +455,7 @@ namespace app {
   }
   void ClientApplication::closeChannelPanel() {
     m_channelPanel.clear();
+    m_searchPanelGuild.clear();
     m_channelPanelError.clear();
     m_channelPageRequest.reset();
     m_channelPageShown.reset();
@@ -1031,12 +1032,18 @@ namespace app {
     if (m_channelId.empty())
       return;
     closeSearchMenu(true);
-    closeChannelPanel();
-    m_channelPanel = "search";
+    openSearchPanel(false);
     requestChannelPage();
     if (m_channelPanelError.empty())
       rememberSearch();
     m_window.invalidate();
+  }
+  void ClientApplication::openSearchPanel(bool focusPanel) {
+    closeChannelPanel();
+    m_channelPanel = "search";
+    m_searchPanelGuild = m_dmMode ? std::string{} : m_guildId;
+    if (focusPanel)
+      m_focusedInput = "channel-search-panel";
   }
   void ClientApplication::drawChannelPanel(Node& root, float x, float y, float width, float height) {
     floatingPanel(root, layout::floatingFrame(x, y, width, height), sidebar);
@@ -2398,8 +2405,7 @@ namespace app {
       if (m_channelPanel == "search")
         closeChannelPanel();
       else {
-        m_channelPanel = "search";
-        m_focusedInput = "channel-search-panel";
+        openSearchPanel(true);
       }
       break;
     case Action::CloseChannelPanel:
@@ -2589,7 +2595,7 @@ namespace app {
         }
       } else
         selectChannel(channel);
-    } else
+    } else if (m_channelPanel != "search")
       closeChannelPanel();
     m_unreadTimeline.positioned();
     m_scrolling.stop(m_messageScroll);

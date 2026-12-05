@@ -501,6 +501,26 @@ int main() {
         !channelPermissions("1", "7", "", roles, {}, channel),
         "Unknown member roles cannot invent management permissions"
     );
+    RoleDirectory permissionDirectory;
+    permissionDirectory.apply(
+        {.guilds = {
+             {.guild = "1", .roles = roles, .members = {{"7", {"2"}}, {"8", {"2", "3"}}, {"9", {"4"}}}, .owner = "10"}
+         }}
+    );
+    require(
+        permissionDirectory.channelPermissions("1", "7", channel) == 0
+            && permissionDirectory.channelPermissions("1", "8", channel) == viewChannel
+            && permissionDirectory.channelPermissions("1", "9", channel) == ~std::uint64_t{0}
+            && permissionDirectory.channelPermissions("1", "10", channel) == ~std::uint64_t{0}
+            && permissionDirectory.channelPermissions("1", {}, channel) == 0
+            && !permissionDirectory.channelPermissions("1", "11", channel),
+        "Directory lookup preserves overwrite order, owner, administrator, everyone and unknown permissions"
+    );
+    permissionDirectory.apply({.guilds = {{.guild = "1", .removedRoles = {"2"}}}});
+    require(
+        permissionDirectory.channelPermissions("1", "8", channel) == 0,
+        "Role edits are visible to the next permission check"
+    );
     const auto access = channelAccessRoles("1", roles, channel);
     require(
         access.size() == 2 && access[0].id == "4" && access[1].id == "2",

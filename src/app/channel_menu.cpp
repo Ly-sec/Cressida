@@ -32,10 +32,7 @@ namespace app {
   std::optional<std::uint64_t> ClientApplication::guildPermissions() const {
     api::Channel base;
     base.overwrites.emplace();
-    return api::channelPermissions(
-        m_guildId, m_account.id, m_roleDirectory.owner(m_guildId), m_roleDirectory.allRoles(m_guildId),
-        m_roleDirectory.memberships(m_guildId, m_account.id), base
-    );
+    return m_roleDirectory.channelPermissions(m_guildId, m_account.id, base);
   }
   void ClientApplication::scheduleMuteExpiry() {
     m_channelMuteTimer.stop();

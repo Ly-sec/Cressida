@@ -192,9 +192,7 @@ namespace app {
     const auto* permissions = channel.isThread() ? serverChannel(guild, channel.parentId) : &channel;
     if (!permissions)
       return false;
-    const auto everyone = api::channelPermissions(
-        guild, {}, {}, m_roleDirectory.allRoles(guild), std::vector<std::string>{}, *permissions
-    );
+    const auto everyone = m_roleDirectory.channelPermissions(guild, {}, *permissions);
     return everyone && !(*everyone & api::viewChannel);
   }
 

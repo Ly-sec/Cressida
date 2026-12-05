@@ -20,10 +20,7 @@ namespace app {
       return {};
     api::Channel base;
     base.overwrites.emplace();
-    return api::channelPermissions(
-        guild, m_account.id, m_roleDirectory.owner(guild), m_roleDirectory.allRoles(guild),
-        m_roleDirectory.memberships(guild, m_account.id), base
-    );
+    return m_roleDirectory.channelPermissions(guild, m_account.id, base);
   }
   const std::vector<api::Channel>& ClientApplication::serverChannels(const std::string& guild) const {
     if (!m_dmMode && guild == m_guildId)
@@ -46,10 +43,7 @@ namespace app {
       target = serverChannel(guild, target->parentId);
     if (!target)
       return {};
-    return api::channelPermissions(
-        guild, m_account.id, m_roleDirectory.owner(guild), m_roleDirectory.allRoles(guild),
-        m_roleDirectory.memberships(guild, m_account.id), *target
-    );
+    return m_roleDirectory.channelPermissions(guild, m_account.id, *target);
   }
   const api::Channel*
   ClientApplication::serverChannelTarget(const std::string& guild, const std::string& channel) const {

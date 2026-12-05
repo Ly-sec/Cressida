@@ -56,6 +56,9 @@ namespace api {
     std::vector<ColoredRole> allRoles(const std::string& guild) const;
     std::string roleName(const std::string& guild, const std::string& role) const;
     std::optional<std::vector<std::string>> memberships(const std::string& guild, const std::string& user) const;
+    // An empty user evaluates the channel for @everyone alone.
+    std::optional<std::uint64_t>
+    channelPermissions(const std::string& guild, const std::string& user, const Channel& channel) const;
     std::string owner(const std::string& guild) const;
     // The member's current server nickname, or their account name once the
     // server has reported that no nickname is set. Empty when unknown.

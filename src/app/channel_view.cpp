@@ -1032,17 +1032,18 @@ namespace app {
     if (m_channelId.empty())
       return;
     closeSearchMenu(true);
-    openSearchPanel();
+    openSearchPanel(false);
     requestChannelPage();
     if (m_channelPanelError.empty())
       rememberSearch();
     m_window.invalidate();
   }
-  void ClientApplication::openSearchPanel() {
+  void ClientApplication::openSearchPanel(bool focusPanel) {
     closeChannelPanel();
     m_channelPanel = "search";
     m_searchPanelGuild = m_dmMode ? std::string{} : m_guildId;
-    m_focusedInput = "channel-search-panel";
+    if (focusPanel)
+      m_focusedInput = "channel-search-panel";
   }
   void ClientApplication::drawChannelPanel(Node& root, float x, float y, float width, float height) {
     floatingPanel(root, layout::floatingFrame(x, y, width, height), sidebar);
@@ -2404,7 +2405,7 @@ namespace app {
       if (m_channelPanel == "search")
         closeChannelPanel();
       else {
-        openSearchPanel();
+        openSearchPanel(true);
       }
       break;
     case Action::CloseChannelPanel:

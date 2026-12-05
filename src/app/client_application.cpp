@@ -4260,8 +4260,7 @@ namespace app {
     closeCompletion();
     cancelMessageEdit(false);
     finishSidebarResize();
-    if (m_channelPanel != "search" || m_dmMode || m_searchPanelGuild != m_guildId)
-      closeChannelPanel();
+    closeChannelPanel();
     m_roleMotion.clear();
     closeVideo();
     m_scrolling.stopAll();
@@ -4413,7 +4412,8 @@ namespace app {
     closeCompletion();
     cancelMessageEdit(false);
     finishSidebarResize();
-    closeChannelPanel();
+    if (m_channelPanel != "search" || m_dmMode || m_searchPanelGuild != m_guildId)
+      closeChannelPanel();
     m_seekMessage.clear();
     m_jumpHighlightTimer.stop();
     m_jumpHighlightMessage.clear();

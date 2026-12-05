@@ -840,8 +840,40 @@ namespace app {
             "A page jump keeps the resolved query and targets its offset"
         );
       }
-      std::clog
-          << "Offline search filters, native suggestions, history, grouped results and pagination checks passed\n";
+    } else if (step == 14) {
+      text("Audit");
+      searchChannel();
+      require(m_channelPanel == "search" && m_searchPanelGuild == m_guildId, "Searching records the panel scope");
+      const auto query = api::ChannelPageQuery{api::ChannelPage::Search, m_guildId, m_channelId, "Audit", {}, 0,
+                                               ++m_channelFeatureSerial};
+      m_channelPageRequest = query;
+      api::Event event;
+      event.operation = api::Operation::ChannelPage;
+      event.channelQuery = query;
+      auto first = m_messages.front();
+      first.id = "92001";
+      first.timestamp = "2026-10-21T10:07:00Z";
+      first.channelId = "202";
+      auto second = m_messages.front();
+      second.id = "92002";
+      second.timestamp = "2026-10-21T10:08:00Z";
+      second.channelId = "202";
+      event.channelPage = api::ChannelPageResult{{first, second}, 2, false};
+      channelFeatureEvent(event);
+      require(m_channelPage.total == 2, "The refreshed panel carries its own results");
+    } else if (step == 15) {
+      clickJump(0);
+      require(
+          m_channelId == "202" && m_channelPanel == "search" && m_searchPanelGuild == m_guildId,
+          "Opening a result in another channel keeps the search panel open"
+      );
+      m_messages.push_back(m_channelPage.messages[1]);
+      clickJump(1);
+      require(
+          m_seekMessage == "92002" && m_channelPanel == "search",
+          "Opening a current-channel result keeps the panel and seeks the message"
+      );
+      std::clog << "Offline search filters, suggestions, history, results, pagination and sticky panel checks passed\n";
     }
     m_window.invalidate();
   }

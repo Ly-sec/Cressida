@@ -720,7 +720,7 @@ namespace app {
     bool channelEditClose();
     void requestChannelPage(bool next = false, bool previous = false, unsigned page = 0);
     void searchChannel();
-    void openSearchPanel();
+    void openSearchPanel(bool focusPanel);
     std::vector<api::Account> searchPeople() const;
     std::vector<api::Channel> searchChannels() const;
     api::MessageSearch resolvedMessageSearch() const;

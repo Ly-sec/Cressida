@@ -612,6 +612,13 @@ namespace app {
       require(m_channelPageShown.has_value(), "A synthetic search submits a resolved query");
       return api::channelPagePath(*m_channelPageShown);
     };
+    const auto clickJump = [&](std::size_t index) {
+      auto jump = std::ranges::find(m_hits, Action::ChannelPanelJump, &Hit::action);
+      for (std::size_t seen = 0; seen < index; ++seen)
+        jump = std::ranges::find(jump + 1, m_hits.end(), Action::ChannelPanelJump, &Hit::action);
+      require(jump != m_hits.end(), "The search panel exposes another result jump");
+      activate(*jump);
+    };
     const auto step = m_demoInteractionStep++;
     if (step == 0) {
       focusControl(input);

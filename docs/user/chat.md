@@ -309,7 +309,9 @@ suggestion or use its ID. Search stays within the current server or DM.
 Use **Up** and **Down** to highlight a suggestion and **Enter** or **Tab** to
 accept it. Press **Enter** without a highlighted suggestion to search.
 **Escape** dismisses the menu while keeping your query. Open a result to jump to
-its message.
+its message. The results stay open while you read them, including when a result
+jumps to another channel of the same server. Close the panel with its **X**
+button.
 
 Results group under headers naming their channel, with the channel's category
 beside it. Each hit shows the author's avatar, name, server tag, role icon and

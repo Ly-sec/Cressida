@@ -218,8 +218,7 @@ namespace app {
       else if (name == "inbox")
         toggleInbox();
       else if (name == "search") {
-        m_channelPanel = "search";
-        m_focusedInput = "channel-search-panel";
+        openSearchPanel();
       } else if (name == "toggle_members") {
         activate({0, 0, 0, 0, Action::ToggleMembers, {}});
       } else if (name == "next_channel" || name == "previous_channel") {

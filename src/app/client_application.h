@@ -720,6 +720,7 @@ namespace app {
     bool channelEditClose();
     void requestChannelPage(bool next = false, bool previous = false, unsigned page = 0);
     void searchChannel();
+    void openSearchPanel();
     std::vector<api::Account> searchPeople() const;
     std::vector<api::Channel> searchChannels() const;
     api::MessageSearch resolvedMessageSearch() const;
@@ -749,7 +750,7 @@ namespace app {
     void demoInboxStep();
     static constexpr int inboxReplayFrames = 24;
 
-    static constexpr int searchReplayFrames = 14;
+    static constexpr int searchReplayFrames = 16;
     void jumpToMessage(const std::string& channel, const std::string& message);
     void prepareChannelDemo(const std::string& view);
     void demoChannelStep();
@@ -1742,6 +1743,7 @@ namespace app {
     std::map<std::string, std::string> m_channelDetailErrors;
     std::map<std::string, std::uint64_t> m_channelPermissionRevisions;
     std::string m_channelSearchText, m_channelPanel, m_channelPanelError;
+    std::string m_searchPanelGuild;
     struct SearchSuggestion {
       std::string title, detail, insert, glyph = "search", avatar;
       bool history = false, more = false;

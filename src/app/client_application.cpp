@@ -4260,7 +4260,7 @@ namespace app {
     closeCompletion();
     cancelMessageEdit(false);
     finishSidebarResize();
-    if (m_channelPage != "search" || m_dmMode || m_searchPanelGuild != m_guildId)
+    if (m_channelPanel != "search" || m_dmMode || m_searchPanelGuild != m_guildId)
       closeChannelPanel();
     m_roleMotion.clear();
     closeVideo();

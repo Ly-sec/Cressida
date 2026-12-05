@@ -238,48 +238,74 @@ namespace api {
       channel.overwrites = std::move(result);
     }
   }
+  namespace {
+    template <typename Lookup>
+    std::optional<std::uint64_t> resolveChannelPermissions(
+        const std::string& guild, const std::string& user, const std::string& owner,
+        const std::vector<std::string>* memberRoles, const Channel& channel, Lookup roleFor
+    ) {
+      if (!owner.empty() && user == owner)
+        return ~std::uint64_t{0};
+      const auto* everyone = roleFor(guild);
+      if (!everyone || !everyone->permissions || !memberRoles)
+        return {};
+      auto bits = permissionBits(*everyone->permissions);
+      if (!bits)
+        return {};
+      for (const auto& id : *memberRoles) {
+        const auto* role = roleFor(id);
+        if (!role || !role->permissions)
+          return {};
+        const auto extra = permissionBits(*role->permissions);
+        if (!extra)
+          return {};
+        *bits |= *extra;
+      }
+      if (*bits & 8)
+        return ~std::uint64_t{0};
+      if (!channel.overwrites)
+        return {};
+      for (const auto& o : *channel.overwrites)
+        if (!permissionBits(o.allow) || !permissionBits(o.deny) || (o.type != 0 && o.type != 1))
+          return {};
+      std::uint64_t allow = 0, deny = 0;
+      for (const auto& o : *channel.overwrites)
+        if (o.type == 0 && o.id == guild)
+          *bits = (*bits & ~*permissionBits(o.deny)) | *permissionBits(o.allow);
+      for (const auto& o : *channel.overwrites)
+        if (o.type == 0 && o.id != guild && std::ranges::find(*memberRoles, o.id) != memberRoles->end()) {
+          allow |= *permissionBits(o.allow);
+          deny |= *permissionBits(o.deny);
+        }
+      *bits = (*bits & ~deny) | allow;
+      for (const auto& o : *channel.overwrites)
+        if (o.type == 1 && o.id == user)
+          *bits = (*bits & ~*permissionBits(o.deny)) | *permissionBits(o.allow);
+      return bits;
+    }
+  } // namespace
   std::optional<std::uint64_t> channelPermissions(
       const std::string& guild, const std::string& user, const std::string& owner, std::span<const ColoredRole> roles,
       const std::optional<std::vector<std::string>>& memberRoles, const Channel& channel
   ) {
-    if (!owner.empty() && user == owner)
-      return ~std::uint64_t{0};
-    const auto everyone = std::ranges::find(roles, guild, &ColoredRole::id);
-    if (everyone == roles.end() || !everyone->permissions || !memberRoles)
-      return {};
-    auto bits = permissionBits(*everyone->permissions);
-    if (!bits)
-      return {};
-    for (const auto& id : *memberRoles) {
+    return resolveChannelPermissions(guild, user, owner, memberRoles ? &*memberRoles : nullptr, channel, [&](auto& id) {
       const auto role = std::ranges::find(roles, id, &ColoredRole::id);
-      if (role == roles.end() || !role->permissions)
-        return {};
-      const auto extra = permissionBits(*role->permissions);
-      if (!extra)
-        return {};
-      *bits |= *extra;
-    }
-    if (*bits & 8)
-      return ~std::uint64_t{0};
-    if (!channel.overwrites)
+      return role == roles.end() ? nullptr : &*role;
+    });
+  }
+  std::optional<std::uint64_t>
+  RoleDirectory::channelPermissions(const std::string& guild, const std::string& user, const Channel& channel) const {
+    const auto server = m_guilds.find(guild);
+    if (server == m_guilds.end())
       return {};
-    for (const auto& o : *channel.overwrites)
-      if (!permissionBits(o.allow) || !permissionBits(o.deny) || (o.type != 0 && o.type != 1))
-        return {};
-    std::uint64_t allow = 0, deny = 0;
-    for (const auto& o : *channel.overwrites)
-      if (o.type == 0 && o.id == guild)
-        *bits = (*bits & ~*permissionBits(o.deny)) | *permissionBits(o.allow);
-    for (const auto& o : *channel.overwrites)
-      if (o.type == 0 && o.id != guild && std::ranges::find(*memberRoles, o.id) != memberRoles->end()) {
-        allow |= *permissionBits(o.allow);
-        deny |= *permissionBits(o.deny);
-      }
-    *bits = (*bits & ~deny) | allow;
-    for (const auto& o : *channel.overwrites)
-      if (o.type == 1 && o.id == user)
-        *bits = (*bits & ~*permissionBits(o.deny)) | *permissionBits(o.allow);
-    return bits;
+    const auto& data = server->second;
+    const auto member = data.members.find(user);
+    const std::vector<std::string> everyone;
+    const auto* roles = user.empty() ? &everyone : member == data.members.end() ? nullptr : &member->second;
+    return resolveChannelPermissions(guild, user, data.owner, roles, channel, [&](auto& id) {
+      const auto role = data.roles.find(id);
+      return role == data.roles.end() ? nullptr : &role->second;
+    });
   }
   MessageWriteAccess messageWriteAccess(const Channel& channel, std::optional<std::uint64_t> permissions) {
     if (channel.kind() == ChannelType::DirectMessage || channel.kind() == ChannelType::GroupDirectMessage)

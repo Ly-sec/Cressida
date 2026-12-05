@@ -3,6 +3,7 @@
 #include "ui/controls/input.h"
 
 #include <span>
+#include <utility>
 
 namespace app {
   enum ComposerInk : unsigned {
@@ -30,7 +31,12 @@ namespace app {
   class ChatInput : public Input {
   public:
     ChatInput();
-    bool completeTrademark(std::string_view inserted = ":");
+    using EmojiResolver = std::function<std::string(std::string_view)>;
+    void setEmojiResolver(EmojiResolver resolver) { m_emojiResolver = std::move(resolver); }
+    bool completeEmojiShortcodes(std::string_view inserted = ":");
     void textInputApplyEdit(const TextInputEdit& edit) override;
+
+  private:
+    EmojiResolver m_emojiResolver;
   };
 } // namespace app

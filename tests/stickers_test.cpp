@@ -215,6 +215,21 @@ int main() {
         captioned.pictures.size() == 1 && captioned.pictures.front().sticker && captionText == "Acaption",
         "Sticker image links render below captions without a duplicate URL or embed"
     );
+    message.content = "A [wave](https://cdn.discordapp.com/emojis/123.gif?name=wave) caption\n" + link;
+    const auto emojiCaption = app::layoutRichMessage(message, 600, measure, 14, {.emojiImageLinks = true});
+    require(
+        emojiCaption.pictures.size() == 1
+            && emojiCaption.pictures.front().sticker
+            && std::ranges::count_if(emojiCaption.runs, [](const auto& run) { return !run.image.empty(); }) == 1
+            && emojiCaption.plainText.contains(link)
+            && std::ranges::all_of(
+                emojiCaption.runs,
+                [&](const auto& run) {
+                  return std::string_view(emojiCaption.plainText).substr(run.offset, run.text.size()) == run.text;
+                }
+            ),
+        "Sticker captions retain inline emoji image links and aligned selection offsets"
+    );
     message.content = link;
     const auto ordinary = app::layoutRichMessage(message, 600, measure);
     require(

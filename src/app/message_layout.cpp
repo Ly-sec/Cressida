@@ -566,6 +566,12 @@ namespace app {
       std::size_t lineBoxStart = 0;
       const MessageOptions* options = nullptr;
       const std::map<std::string, std::string>* mentions = nullptr;
+      struct EmojiLink {
+        api::Emoji emoji;
+        std::vector<std::pair<std::string, MessageStyle>> fragments;
+      };
+      std::optional<EmojiLink> emojiLink;
+      std::set<std::string>* renderedEmojiIds = nullptr;
       std::string pending;
       std::string_view source;
       std::optional<std::size_t> sourceEnd;
@@ -654,6 +660,7 @@ namespace app {
         lineBoxStart = output.boxes.size();
       }
       void newline(bool semantic = false) {
+        cancelEmojiLink();
         alignLine();
         inlineBox.reset();
         x = indent + (style.code && !codeBlock ? 3 : 0);
@@ -826,7 +833,27 @@ namespace app {
         if (plain < end)
           plainWord(std::string_view(plain, end - plain));
       }
+      void cancelEmojiLink() {
+        if (!emojiLink)
+          return;
+        auto fragments = std::move(emojiLink->fragments);
+        emojiLink.reset();
+        const auto previous = style;
+        for (auto& [value, fragmentStyle] : fragments) {
+          style = std::move(fragmentStyle);
+          text(value);
+        }
+        style = previous;
+      }
       void text(std::string_view text, bool literal = false) {
+        if (emojiLink) {
+          if (literal || text.contains(spoiler))
+            cancelEmojiLink();
+          else {
+            emojiLink->fragments.emplace_back(text, style);
+            return;
+          }
+        }
         for (std::size_t pos = 0; pos < text.size();) {
           if (!literal && text.substr(pos).starts_with(underline)) {
             underlineOn = !underlineOn;
@@ -1091,6 +1118,8 @@ namespace app {
     int enterSpan(MD_SPANTYPE type, void* detail, void* context) {
       auto& l = *static_cast<Layout*>(context);
       l.flush();
+      if (type == MD_SPAN_CODE)
+        l.cancelEmojiLink();
       l.styles.push_back(l.style);
       switch (type) {
       case MD_SPAN_STRONG:
@@ -1112,6 +1141,9 @@ namespace app {
         const auto& href = static_cast<MD_SPAN_A_DETAIL*>(detail)->href;
         l.style.link = restoreEmoji(std::string(href.text, href.size));
         l.style.linkId = ++l.linkSequence;
+        if (l.options && l.options->emojiImageLinks && !l.currentStyle().spoiler && !l.style.code)
+          if (auto emoji = api::emojiFromImageLink(l.style.link))
+            l.emojiLink = Layout::EmojiLink{std::move(*emoji), {}};
         break;
       }
       default:
@@ -1122,6 +1154,15 @@ namespace app {
     int leaveSpan(MD_SPANTYPE type, void*, void* context) {
       auto& l = *static_cast<Layout*>(context);
       l.flush();
+      if (type == MD_SPAN_A && l.emojiLink) {
+        auto emoji = std::move(l.emojiLink->emoji);
+        l.emojiLink.reset();
+        if (l.renderedEmojiIds)
+          l.renderedEmojiIds->insert(emoji.id);
+        l.style.link.clear();
+        l.style.linkId = 0;
+        l.add(emoji.token(), api::emojiPath(emoji.id, emoji.animated));
+      }
       if (type == MD_SPAN_CODE) {
         l.x += 3;
         l.inlineBox.reset();
@@ -1169,7 +1210,8 @@ namespace app {
   namespace {
     MessageLayout parseMessage(
         std::string_view content, float width, const MessageMeasure& measure, float fontSize,
-        const std::map<std::string, std::string>& mentions, const MessageOptions& options, float emojiSize
+        const std::map<std::string, std::string>& mentions, const MessageOptions& options, float emojiSize,
+        std::set<std::string>* renderedEmojiIds = nullptr
     ) {
       if (content.empty())
         return {};
@@ -1180,6 +1222,7 @@ namespace app {
       layout.emojiSize = std::min(emojiSize, layout.width);
       layout.options = &options;
       layout.mentions = &mentions;
+      layout.renderedEmojiIds = renderedEmojiIds;
       const MD_PARSER parser{
           .abi_version = 0,
           .flags =
@@ -1205,7 +1248,9 @@ namespace app {
       std::string_view content, float width, const MessageMeasure& measure, float fontSize,
       const std::map<std::string, std::string>& mentions, const MessageOptions& options
   ) {
-    return parseMessage(content, width, measure, fontSize, mentions, options, 22 * fontSize / 14);
+    return parseMessage(
+        content, width, measure, fontSize, mentions, options, layout::Emoji::inlineSize * fontSize / Style::fontSizeBody
+    );
   }
 
   MessageLayout layoutReplyPreview(
@@ -1244,16 +1289,6 @@ namespace app {
         replyContent(reply), 32768, measure, Style::fontSizeDescription, reply.mentions, bodyOptions,
         layout::Reply::avatarSize
     );
-    if (options.emojiImageLinks && !body.runs.empty() && body.boxes.empty()) {
-      const auto& link = body.runs.front().style.link;
-      if (const auto emoji = api::emojiFromImageLink(link);
-          emoji && std::ranges::all_of(body.runs, [&](const auto& run) {
-            return run.image.empty() && !run.style.code && !run.style.spoiler && run.style.link == link;
-          }))
-        body = parseMessage(
-            emoji->token(), 32768, measure, Style::fontSizeDescription, {}, bodyOptions, layout::Reply::avatarSize
-        );
-    }
     std::size_t previous = 0;
     for (const auto& run : body.runs) {
       if (run.offset > previous)
@@ -1419,8 +1454,8 @@ namespace app {
     auto content = std::string_view(message.content);
     const auto first = content.find_first_not_of(" \r\n\t"), last = content.find_last_not_of(" \r\n\t");
     const auto trimmed = first == std::string_view::npos ? std::string_view{} : content.substr(first, last - first + 1);
-    // Transform only exact CDN links or trailing sticker-link lines. Code and
-    // spoilers retain their source presentation, and captions stay above the artwork.
+    // Sticker links become separate artwork. Emoji links are projected inline
+    // by the message parser, retaining the original message content.
     if (options.emojiImageLinks) {
       auto stickerPreview = [&](api::Sticker sticker, const std::string& link, std::string plainText) {
         auto shown = message;
@@ -1472,10 +1507,9 @@ namespace app {
                      return embed.url == link || embed.image.url == link || embed.thumbnail.url == link;
                    });
           });
-          auto transformed = options;
-          transformed.emojiImageLinks = false;
-          auto result = layoutRichMessage(shown, width, measure, fontSize, transformed);
-          result.plainText = probe.plainText;
+          auto result = layoutRichMessage(shown, width, measure, fontSize, options);
+          const auto caption = layoutMessage(shown.content, width, measure, fontSize, message.mentions);
+          result.plainText += std::string_view(probe.plainText).substr(caption.plainText.size());
           return result;
         }
       }
@@ -1486,29 +1520,23 @@ namespace app {
         });
         if (auto sticker = api::stickerFromImageLink(link); sticker && standalone)
           return stickerPreview(std::move(*sticker), link, probe.plainText);
-        if (const auto emoji = api::emojiFromImageLink(link); emoji && standalone) {
-          auto shown = message;
-          shown.content = emoji->token();
-          std::erase_if(shown.embeds, [&](const auto& embed) {
-            return (embed.type == "image" || embed.type == "gifv")
-                && (embed.url == link || embed.image.url == link || embed.thumbnail.url == link);
-          });
-          auto transformed = options;
-          transformed.emojiImageLinks = false;
-          return layoutRichMessage(shown, width, measure, fontSize, transformed);
-        }
       }
     }
     // Only replace an exact standalone media link whose preview is present.
     // Keep captions, mixed messages and unexpanded/hidden links readable.
     for (const auto& embed : message.embeds)
-      if ((embed.type == "gifv" || embed.type == "image")
+      if (!(options.emojiImageLinks && api::emojiFromImageLink(trimmed))
+          && (embed.type == "gifv" || embed.type == "image")
           && trimmed == embed.url
           && (!embed.image.url.empty() || !embed.thumbnail.url.empty() || !embed.video.url.empty())) {
         content = {};
         break;
       }
-    auto result = layoutMessage(content, width, measure, fontSize, message.mentions, options);
+    std::set<std::string> renderedEmojiIds;
+    auto result = parseMessage(
+        content, width, measure, fontSize, message.mentions, options,
+        layout::Emoji::inlineSize * fontSize / Style::fontSizeBody, &renderedEmojiIds
+    );
     // Discord also emits masked links such as [woe](https://.../emoji.gif).
     // A media-only hyperlink may wrap into several runs; every visible run
     // must refer to the same rendered image, with no caption or code mixed in.
@@ -1540,7 +1568,10 @@ namespace app {
         && std::ranges::all_of(result.runs, [](const auto& run) {
              return run.style.emoji && !run.style.code && !run.style.spoiler && run.style.link.empty();
            }))
-      result = parseMessage(content, width, measure, fontSize, message.mentions, options, 48 * fontSize / 14);
+      result = parseMessage(
+          content, width, measure, fontSize, message.mentions, options,
+          layout::Emoji::jumbo * fontSize / Style::fontSizeBody, &renderedEmojiIds
+      );
     const MessageStyle editedStyle{.size = std::clamp(fontSize * .75F, 9.0F, 12.0F)};
     const float editedWidth = message.editedTimestamp.empty() ? 0 : std::min(width, measure("(edited)", editedStyle));
     const float editedHeight = editedStyle.size + 8;
@@ -1853,7 +1884,16 @@ namespace app {
         y += layout::ServerInvite::height;
       }
     }
+    const auto renderedEmojiImage = [&](std::string_view url) {
+      const auto emoji = api::emojiFromImageLink(url);
+      return emoji && renderedEmojiIds.contains(emoji->id);
+    };
     for (const auto& embed : message.embeds) {
+      if ((embed.type == "image" || embed.type == "gifv")
+          && (renderedEmojiImage(embed.url)
+              || renderedEmojiImage(embed.image.url)
+              || renderedEmojiImage(embed.thumbnail.url)))
+        continue;
       if (options.serverInvite && api::serverInviteCode(embed.url))
         continue;
       if (!embed.components.empty()) {

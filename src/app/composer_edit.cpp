@@ -757,6 +757,11 @@ namespace app {
     case 28:
       focusControl("message-edit");
       m_inputs.at("message-edit")->selectAll();
+      pasteControl("message-edit", ":pensive:");
+      require(m_messageEdit && m_messageEdit->text == "😔", "Inline editing converts a completed Unicode shortcode");
+      onKey({.symbol = XKB_KEY_z, .control = true});
+      require(m_messageEdit->text == "Editable message", "Undo restores the message before shortcode insertion");
+      m_inputs.at("message-edit")->selectAll();
       pasteControl("message-edit", preview);
       break;
     case 29:
@@ -771,7 +776,55 @@ namespace app {
           m_drafts.at(m_channelId) == quotedPreview && !m_messageEdit,
           "Closing the styled editor preserves the separate quoted draft"
       );
-      std::clog << "Offline composer formatting, preview, quotes, undo, clipboard and composition replay passed\n";
+      focusControl("composer");
+      m_inputs.at("composer")->selectAll();
+      pasteControl("composer", "Feeling :pensive");
+      onKey({.symbol = XKB_KEY_colon, .text = ":"});
+      require(m_drafts.at(m_channelId) == "Feeling 😔", "A completed shortcode converts without choosing a suggestion");
+      onKey({.symbol = XKB_KEY_z, .control = true});
+      require(m_drafts.at(m_channelId) == "Feeling :pensive", "Undo restores the prefix before its completing colon");
+      onKey({.symbol = XKB_KEY_z, .control = true, .shift = true});
+      require(m_drafts.at(m_channelId) == "Feeling 😔", "Redo restores the automatically converted draft");
+      m_inputs.at("composer")->selectAll();
+      pasteControl("composer", ":pensive: :+1: :flag-de:");
+      require(m_drafts.at(m_channelId) == "😔 👍 🇩🇪", "Pasted aliases use the full bundled Unicode catalog");
+      prepareEmojiPicker();
+      const auto* serverEmoji = m_emojiCatalog.find("800000000000000001");
+      require(serverEmoji, "The shortcode replay has a cached static server emoji");
+      m_inputs.at("composer")->selectAll();
+      pasteControl("composer", ":project_1:");
+      require(
+          m_drafts.at(m_channelId) == serverEmoji->token(), "A completed server shortcode inserts its native token"
+      );
+      require(
+          m_inputs.at("composer")->displayValue() != serverEmoji->token(),
+          "Automatically converted server emoji use the existing native image presentation"
+      );
+      pasteControl("composer", ":pensive:");
+      require(
+          m_drafts.at(m_channelId) == serverEmoji->token() + "😔",
+          "A shortcode can follow a native server token without a space"
+      );
+      onKey({.symbol = XKB_KEY_z, .control = true});
+      onKey({.symbol = XKB_KEY_BackSpace});
+      require(m_drafts.at(m_channelId).empty(), "Backspace removes an automatically converted server emoji atomically");
+      m_account.premiumType = 0;
+      m_preferences.emojiImageLinks = false;
+      pasteControl("composer", ":umbriel:");
+      require(m_drafts.at(m_channelId) == ":umbriel:", "An ineligible animated shortcode stays literal");
+      m_preferences.emojiImageLinks = true;
+      m_inputs.at("composer")->selectAll();
+      pasteControl("composer", ":umbriel:");
+      const auto* animated = m_emojiCatalog.find("800000000000000000");
+      require(
+          animated
+              && m_drafts.at(m_channelId) == animated->token()
+              && m_emojiCatalog.messageContent(m_drafts.at(m_channelId), m_guildId, 0, true)
+                  == api::emojiImageLink(*animated),
+          "Animated shortcodes retain the existing explicit image-link fallback at send time"
+      );
+      std::clog << "Offline composer formatting, preview, quotes, emoji shortcodes, undo, clipboard and composition "
+                   "replay passed\n";
       break;
     }
     m_window.invalidate();

@@ -1830,6 +1830,88 @@ int main(int argc, char** argv) {
         std::ranges::none_of(fakeLayout.runs, [](const auto& run) { return !run.image.empty(); }),
         "Code containing emoji CDN links remains literal"
     );
+    const app::MessageOptions fakeOptions{.emojiImageLinks = true};
+    const auto fakeImages = [](const auto& layout) {
+      return std::ranges::count_if(layout.runs, [](const auto& run) { return !run.image.empty(); });
+    };
+    const auto fakeMessage = [&](const std::string& content, float width = 400) {
+      api::Message message;
+      message.content = content;
+      return app::layoutRichMessage(
+          message, width, [&](std::string_view text, const app::MessageStyle&) { return measure(text); }, 14,
+          fakeOptions
+      );
+    };
+    const std::string namedFake = "[wave](" + fakeUrl + ")";
+    const std::string staticUrl = "https://media.discordapp.net/emojis/987654321.png?size=48&name=smile";
+    fake.content = "Hello " + namedFake + " and " + staticUrl + "!";
+    const auto mixedFakeSource = fake.content;
+    fake.embeds = {duplicate};
+    fakeLayout = app::layoutRichMessage(fake, 400, emojiMeasure, 14, fakeOptions);
+    require(
+        fakeImages(fakeLayout) == 2
+            && fakeLayout.pictures.empty()
+            && fakeLayout.plainText.starts_with("Hello ")
+            && fakeLayout.plainText.ends_with("!\n")
+            && fake.content == mixedFakeSource,
+        "Inline named and bare emoji image links retain captions and source content without duplicate previews"
+    );
+    require(
+        std::ranges::all_of(
+            fakeLayout.runs,
+            [](const auto& run) {
+              return run.image.empty()
+                  || (run.style.emoji && run.style.link.empty() && run.width == app::layout::Emoji::inlineSize);
+            }
+        ),
+        "Inline image-link emoji share native emoji geometry and details behavior"
+    );
+    const auto adjacentFake = fakeMessage(namedFake + "[smile](" + staticUrl + ")");
+    const auto nativeFake = fakeMessage("<a:wave:123456789><:smile:987654321>");
+    require(
+        fakeImages(adjacentFake) == 2
+            && adjacentFake.height == nativeFake.height
+            && adjacentFake.runs.front().width == nativeFake.runs.front().width,
+        "Adjacent image-link emoji use the native emoji-only layout"
+    );
+    const auto wrappedFake = fakeMessage("Caption " + namedFake + " after", 80);
+    require(
+        fakeImages(wrappedFake) == 1
+            && std::ranges::all_of(
+                wrappedFake.runs, [](const auto& run) { return run.x >= 0 && run.x + run.width <= 80; }
+            ),
+        "Emoji image links wrap as one inline image instead of breaking their URL across rows"
+    );
+    require(
+        fakeImages(fakeMessage("Before [**a long name**](" + fakeUrl + ") after")) == 1,
+        "Formatting inside an emoji-link label never produces duplicate emoji"
+    );
+    for (const auto& content : std::vector<std::string>{
+             "`" + namedFake + "`", "```\n" + fakeUrl + "\n```", "||" + namedFake + "||", "[`wave`](" + fakeUrl + ")",
+             "[wave\nwave](" + fakeUrl + ")", "[wave](https://cdn.discordapp.com.evil/emojis/123456789.gif)"
+         })
+      require(fakeImages(fakeMessage(content)) == 0, "Code, spoilers and lookalike hosts remain literal");
+    duplicate.url.clear();
+    duplicate.thumbnail.url = "https://cdn.discordapp.com/emojis/123456789.gif?size=128";
+    fake.embeds = {duplicate};
+    require(
+        app::layoutRichMessage(fake, 400, emojiMeasure, 14, fakeOptions).pictures.empty(),
+        "Normalized CDN previews with different size parameters do not duplicate inline emoji"
+    );
+    fake.embeds.clear();
+    require(
+        fakeImages(app::layoutRichMessage(fake, 400, emojiMeasure)) == 0,
+        "Inline emoji-link display follows the existing opt-in preference"
+    );
+    reference.deleted = false;
+    reference.content = mixedFakeSource;
+    reply = app::layoutReplyPreview(reference, "Maya", 1000, emojiMeasure, fakeOptions);
+    require(
+        fakeImages(reply) == 2
+            && reply.plainText.starts_with("↳ Maya: Hello ")
+            && reply.height == app::layout::Reply::height,
+        "Reply captions retain inline image-link emoji in their fixed single-line row"
+    );
     api::Embed youtube;
     youtube.type = "video";
     youtube.provider = "YouTube";

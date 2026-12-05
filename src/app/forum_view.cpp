@@ -11,6 +11,7 @@
 #include <glib.h>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <xkbcommon/xkbcommon-keysyms.h>
 
 namespace app {
   using namespace theme;
@@ -705,6 +706,11 @@ namespace app {
       focusControl("forum-body");
       m_window.key({.symbol = 'a', .text = "a"});
       require(m_drafts["105"] == "a", "The post body accepts keyboard input through the overlay and input dispatcher");
+      m_inputs.at("forum-body")->selectAll();
+      pasteControl("forum-body", ":pensive:");
+      require(m_drafts["105"] == "😔", "Forum bodies convert completed Unicode shortcodes through the native input");
+      m_window.key({.symbol = XKB_KEY_z, .control = true});
+      require(m_drafts["105"] == "a", "Forum shortcode insertion retains native undo");
       m_drafts["105"] = "Here is my latest project.";
       submitDialog();
       require(
@@ -712,8 +718,13 @@ namespace app {
           "Required forum tags are validated before sending"
       );
       click(Action::ForumPostTag, "70");
+      m_dialogPending = true;
     } else if (step == 8) {
       require(m_forumPostTag == "70", "The post composer retains the selected forum tag");
+      require(!m_inputs.at("forum-body")->enabled(), "A pending post keeps its body read-only");
+      m_inputs.at("forum-body")->textInputApplyEdit({.commitText = ":pensive:", .hasCommitText = true});
+      require(m_drafts["105"] == "Here is my latest project.", "Pending posts cannot change their submitted body");
+      m_dialogPending = false;
       closeDialog();
     } else if (step == 9) {
       require(

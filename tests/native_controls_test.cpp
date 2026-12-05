@@ -1,4 +1,5 @@
 #include "app/brand_logo.h"
+#include "app/composer_format.h"
 #include "app/controls/chat_input.h"
 #include "app/member_list_layout.h"
 #include "app/theme.h"
@@ -26,6 +27,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <stdexcept>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -217,7 +219,7 @@ int main() {
       chat.setOnKeyEvent([&](std::uint32_t key, std::uint32_t modifiers) {
         return key == XKB_KEY_colon
             && !(modifiers & (KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super))
-            && chat.completeTrademark();
+            && chat.completeEmojiShortcodes();
       });
       chat.setValue("Cressida:tm");
       chat.inputArea()->dispatchKey(XKB_KEY_colon, ':', KeyMod::Shift, true);
@@ -257,6 +259,128 @@ int main() {
       chat.textInputApplyEdit({.preeditText = ":", .hasPreedit = true});
       require(chat.hasPreedit() && chat.value() == "word:tm", "Preedit never converts a trademark");
       chat.textInputResetPreedit();
+    }
+    {
+      app::ChatInput chat;
+      std::map<std::string, int> lookups;
+      chat.setEmojiResolver([&](std::string_view alias) -> std::string {
+        ++lookups[std::string(alias)];
+        if (alias == "pensive")
+          return "😔";
+        if (alias == "smile")
+          return "😄";
+        if (alias == "+1")
+          return "👍";
+        if (alias == "flag-de")
+          return "🇩🇪";
+        if (alias == "server")
+          return "<:server:123>";
+        return {};
+      });
+      chat.setOnKeyEvent([&](std::uint32_t key, std::uint32_t modifiers) {
+        return key == XKB_KEY_colon
+            && !(modifiers & (KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super))
+            && chat.completeEmojiShortcodes();
+      });
+      chat.setValue("Feeling :pensive");
+      chat.inputArea()->dispatchKey(XKB_KEY_colon, ':', KeyMod::Shift, true);
+      require(chat.value() == "Feeling 😔", "A closing colon converts a known Unicode emoji shortcode");
+      require(
+          chat.edit(Input::EditCommand::Undo) && chat.value() == "Feeling :pensive",
+          "Undo restores the draft from before the completing colon"
+      );
+      require(chat.edit(Input::EditCommand::Redo) && chat.value() == "Feeling 😔", "Redo restores the converted emoji");
+      chat.inputArea()->dispatchKey(XKB_KEY_BackSpace, 0, 0, true);
+      require(chat.value() == "Feeling ", "Backspace removes the converted emoji as one grapheme");
+      chat.setValue("kept :pensive: | ");
+      chat.textInputApplyEdit({.commitText = "**:SMILE:** :+1: :unknown: end", .hasCommitText = true});
+      require(
+          chat.value() == "kept :pensive: | **😄** 👍 :unknown: end",
+          "Committed text converts each new alias, including case variants, without rewriting the existing draft"
+      );
+      require(
+          chat.edit(Input::EditCommand::Undo) && chat.value() == "kept :pensive: | ",
+          "A committed batch of shortcodes is one native undo operation"
+      );
+      chat.setValue("前 old 後");
+      const auto anchor = std::string("前 ").size(), cursor = std::string("前 old").size();
+      chat.applyEdit(chat.value(), anchor, cursor);
+      chat.textInputApplyEdit({.commitText = ":pensive::flag-de:", .hasCommitText = true});
+      const auto convertedCursor = static_cast<std::int32_t>(std::string("前 😔🇩🇪").size());
+      require(
+          chat.value() == "前 😔🇩🇪 後"
+              && chat.textInputState().cursor == convertedCursor
+              && chat.textInputState().anchor == convertedCursor,
+          "Adjacent aliases replace a UTF-8 selection and retain the suffix and byte-accurate caret"
+      );
+      require(
+          chat.edit(Input::EditCommand::Undo)
+              && chat.value() == "前 old 後"
+              && chat.textInputState().anchor == static_cast<std::int32_t>(anchor)
+              && chat.textInputState().cursor == static_cast<std::int32_t>(cursor),
+          "Undo restores the selected source and its original direction"
+      );
+      chat.setValue("");
+      chat.textInputApplyEdit({.commitText = ":flag-de:", .hasCommitText = true});
+      require(chat.value() == "🇩🇪", "Hyphenated aliases resolve complete Unicode sequences");
+      Clipboard copied;
+      Input::setTextClipboard(&copied);
+      chat.selectAll();
+      require(chat.edit(Input::EditCommand::Copy) && copied.text == "🇩🇪", "Copy uses the converted Unicode sequence");
+      Input::setTextClipboard(nullptr);
+      chat.clearSelection();
+      std::string sent;
+      chat.setOnSubmit([&](const std::string& value) { sent = value; });
+      chat.textInputApplyEdit({.submit = true});
+      require(sent == "🇩🇪", "Submission uses the converted draft without an autocomplete choice");
+      chat.inputArea()->dispatchKey(XKB_KEY_BackSpace, 0, 0, true);
+      require(chat.value().empty(), "A converted flag is deleted as one grapheme");
+      for (const std::string literal :
+           {"`:pensive:`", "```\n:pensive:\n```", "~~~\n:pensive:\n~~~",
+            "    :pensive:", "\\:pensive:", "https://example.test/:pensive:", "www.example.test/:pensive:",
+            "mailto:user:pensive:", "[text :pensive:](https://example.test/:smile:)", "<:pensive:123>",
+            "<a:pensive:123>", ":not_real_emoji:", "12:34:56"}) {
+        chat.setValue("");
+        chat.textInputApplyEdit({.commitText = literal, .hasCommitText = true});
+        require(chat.value() == literal, "Code, escapes, links, protocol tokens and unknown aliases stay literal");
+      }
+      for (const std::string literal : {"`word:pensive", "```\n:pensive", "~~~\n:pensive", "\\:pensive"}) {
+        chat.setValue(literal);
+        chat.inputArea()->dispatchKey(XKB_KEY_colon, ':', 0, true);
+        require(chat.value() == literal + ':', "A closing colon preserves incomplete code and escaped aliases");
+      }
+      chat.setValue(":pensive");
+      chat.textInputApplyEdit({.preeditText = ":", .hasPreedit = true});
+      require(chat.hasPreedit() && chat.value() == ":pensive", "Composition preserves the committed shortcode source");
+      chat.textInputResetPreedit();
+      require(chat.value() == ":pensive", "Cancelling composition leaves the shortcode unchanged");
+      chat.textInputApplyEdit({.preeditText = ":", .hasPreedit = true});
+      chat.textInputApplyEdit({.commitText = ":", .hasCommitText = true});
+      require(chat.value() == ":pensive:", "An active composition keeps ownership of its final commit");
+      chat.setValue(":pensive");
+      chat.setEnabled(false);
+      chat.textInputApplyEdit({.commitText = ":", .hasCommitText = true});
+      require(chat.value() == ":pensive", "Disabled message fields cannot convert or insert a shortcode");
+      chat.setEnabled(true);
+      const auto bounded = std::string(app::maximumComposerBytes - std::string(":tm:").size(), 'x') + ":tm";
+      chat.setValue(bounded);
+      chat.inputArea()->dispatchKey(XKB_KEY_colon, ':', 0, true);
+      require(chat.value() == bounded + ':', "A conversion cannot expand a draft beyond its byte bound");
+      Input plain;
+      plain.textInputApplyEdit({.commitText = ":pensive:", .hasCommitText = true});
+      require(plain.value() == ":pensive:", "Ordinary native inputs retain literal shortcodes");
+      chat.setValue("<:server:123>");
+      chat.textInputApplyEdit({.commitText = ":pensive::server:", .hasCommitText = true});
+      require(
+          chat.value() == "<:server:123>😔<:server:123>",
+          "Validated protocol tokens stay literal while adjacent newly typed shortcodes still convert"
+      );
+      lookups.clear();
+      chat.setValue("");
+      chat.textInputApplyEdit({.commitText = ":server::server::server:", .hasCommitText = true});
+      require(lookups["server"] == 1, "One committed batch resolves each repeated alias once");
+      chat.textInputApplyEdit({.commitText = ":server:", .hasCommitText = true});
+      require(lookups["server"] == 2, "A later edit resolves again so catalog and eligibility changes take effect");
     }
     for (const float scale : {1.0F, 1.25F, 2.0F}) {
       app::theme::select("dark");

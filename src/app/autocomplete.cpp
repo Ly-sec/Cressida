@@ -338,18 +338,14 @@ namespace app {
       if (a.kind != b.kind)
         return a.kind < b.kind;
       if (a.kind == CompletionItem::Emoji) {
-        const auto rank = [&](const auto& item) {
-          const auto at = usageRanks.find(item.id);
-          return at == usageRanks.end() ? std::size_t{64} : at->second;
-        };
-        if (rank(a) != rank(b))
-          return rank(a) < rank(b);
-        const auto priority = [&](const auto& item) {
-          const auto* emoji = m_emojiCatalog.find(item.id);
-          return !emoji || emoji->id.empty() ? 2 : emoji->guild == m_guildId ? 0 : 1;
-        };
-        if (priority(a) != priority(b))
-          return priority(a) < priority(b);
+        const auto* left = m_emojiCatalog.find(a.id);
+        const auto* right = m_emojiCatalog.find(b.id);
+        if (left && right) {
+          const auto first = emojiCompletionPriority(*left, m_completionGuild, usageRanks);
+          const auto second = emojiCompletionPriority(*right, m_completionGuild, usageRanks);
+          if (first != second)
+            return first < second;
+        }
       }
       return a.name != b.name ? a.name < b.name : a.id < b.id;
     });

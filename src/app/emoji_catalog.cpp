@@ -1,9 +1,11 @@
 #include "app/emoji_catalog.h"
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <md4c.h>
 #include <nlohmann/json.hpp>
+#include <tuple>
 
 namespace app {
   namespace {
@@ -19,7 +21,22 @@ namespace app {
         text.erase(at, 3);
       return text;
     }
+    std::string foldedAlias(std::string_view name) {
+      std::string result(name);
+      for (auto& ch : result)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+      return result;
+    }
   } // namespace
+  std::pair<std::size_t, EmojiOrigin> emojiCompletionPriority(
+      const api::Emoji& emoji, const std::string& guild, const std::map<std::string, std::size_t>& usage
+  ) {
+    const auto at = usage.find(emoji.id.empty() ? emoji.name : emoji.id);
+    const auto origin = emoji.id.empty() ? EmojiOrigin::Unicode
+        : emoji.guild == guild           ? EmojiOrigin::CurrentServer
+                                         : EmojiOrigin::OtherServer;
+    return {at == usage.end() ? maximumFrequentEmojiKeys : at->second, origin};
+  }
   void EmojiCatalog::load(const std::filesystem::path& catalogPath, const std::filesystem::path& aliasesPath) {
     if (!m_unicode.empty())
       return;
@@ -76,8 +93,15 @@ namespace app {
     }
   }
   void EmojiCatalog::setGuild(const std::string& id, std::vector<api::Emoji> emojis) {
-    for (const auto& key : m_guilds[id])
+    for (const auto& key : m_guilds[id]) {
+      if (const auto old = m_items.find(key); old != m_items.end())
+        if (const auto name = m_customNames.find(foldedAlias(old->second.name)); name != m_customNames.end()) {
+          name->second.erase(key);
+          if (name->second.empty())
+            m_customNames.erase(name);
+        }
       m_items.erase(key);
+    }
     auto& keys = m_guilds[id];
     keys.clear();
     for (auto& emoji : emojis) {
@@ -87,6 +111,7 @@ namespace app {
       if (key.empty() || m_items.contains(key))
         continue;
       keys.push_back(key);
+      m_customNames[foldedAlias(emoji.name)].insert(key);
       m_items[key] = std::move(emoji);
     }
   }
@@ -95,6 +120,7 @@ namespace app {
       for (const auto& key : keys)
         m_items.erase(key);
     m_guilds.clear();
+    m_customNames.clear();
   }
   bool EmojiCatalog::isUnicode(std::string_view text) const {
     // Classify whole graphemes from the bundled Unicode data, including joined
@@ -120,6 +146,29 @@ namespace app {
         item = m_items.find(alias->second);
     }
     return item == m_items.end() ? nullptr : &item->second;
+  }
+  const api::Emoji* EmojiCatalog::shortcode(
+      std::string_view name, const std::string& guild, const std::map<std::string, std::size_t>& usage,
+      const std::function<bool(const api::Emoji&)>& eligible
+  ) const {
+    const auto alias = foldedAlias(name);
+    const api::Emoji* selected = nullptr;
+    std::tuple<std::pair<std::size_t, EmojiOrigin>, std::string, std::string> best;
+    const auto consider = [&](const api::Emoji* emoji) {
+      if (!emoji || !eligible || !eligible(*emoji))
+        return;
+      auto order = std::tuple{emojiCompletionPriority(*emoji, guild, usage), ":" + emoji->name + ":", emoji->key()};
+      if (!selected || order < best) {
+        selected = emoji;
+        best = std::move(order);
+      }
+    };
+    if (const auto* unicode = find(alias); unicode && unicode->id.empty())
+      consider(unicode);
+    if (const auto names = m_customNames.find(alias); names != m_customNames.end())
+      for (const auto& key : names->second)
+        consider(find(key));
+    return selected;
   }
   std::optional<api::Emoji> EmojiCatalog::describe(std::string_view text) const {
     auto custom = api::emojiFromToken(text);
@@ -161,7 +210,7 @@ namespace app {
     const auto append = [&](const auto& keys) {
       for (const auto& key : keys)
         if (const auto* emoji = find(key);
-            emoji && emoji->available && result.size() < 64 && seen.insert(emoji->key()).second)
+            emoji && emoji->available && result.size() < maximumFrequentEmojiKeys && seen.insert(emoji->key()).second)
           result.push_back(emoji->key());
     };
     append(local);

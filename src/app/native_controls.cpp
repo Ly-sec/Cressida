@@ -594,6 +594,8 @@ namespace app {
     } else {
       const bool markdown = id == "composer" || id == "message-edit" || id == "forum-body" || id == "forward:comment";
       std::unique_ptr<Input> field = markdown ? std::make_unique<ChatInput>() : std::make_unique<Input>();
+      if (auto* chat = dynamic_cast<ChatInput*>(field.get()))
+        chat->setEmojiResolver([this, id](std::string_view alias) { return emojiShortcode(alias, id); });
       if (id == "channel-search" || id == "channel-search-panel")
         field->setTextPresenter([this](std::string_view text) { return searchReplacements(text); });
       if (id == "composer" || id == "message-edit")
@@ -648,7 +650,7 @@ namespace app {
         });
       field->setOnKeyEvent([this, id](std::uint32_t key, std::uint32_t modifiers) {
         if (key == XKB_KEY_colon && !(modifiers & (KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super)))
-          if (auto* chat = dynamic_cast<ChatInput*>(m_inputs.at(id)); chat && chat->completeTrademark())
+          if (auto* chat = dynamic_cast<ChatInput*>(m_inputs.at(id)); chat && chat->completeEmojiShortcodes())
             return true;
         if (((modifiers & KeyMod::Ctrl) && (key == XKB_KEY_v || key == XKB_KEY_V))
             || ((modifiers & KeyMod::Shift) && key == XKB_KEY_Insert)) {
@@ -889,6 +891,7 @@ namespace app {
          || (m_dialogKind == "guild-access" && id.starts_with("server-access:"))
          || id == "dm-create-search"
          || (m_dialogKind == "composer-link" && id.starts_with("composer-link:"))
+         || (m_dialogKind == "forum-create" && id == "forum-body")
          || (m_dialogKind == "poll-create" && id.starts_with("poll-create:"))
          || (m_dialogKind == "forward" && (id.starts_with("forward:") || (id == "emoji-search" && m_emojiMenu))))
         && (!m_serverSettings.open || id.starts_with("server-settings:"))
@@ -896,6 +899,7 @@ namespace app {
         && (id.starts_with("server-access:") ? !m_dialogPending
                 : id == "dm-create-search"   ? !m_dialogPending
                 : id == "dialog"             ? !m_dialogPending
+                : id == "forum-body"         ? !m_dialogPending
                 : id == "message-edit"       ? m_messageEdit && !m_messageEdit->request
                 : id == "token"              ? !m_connecting
                 : id == "composer"           ? !m_demo

@@ -119,6 +119,18 @@ namespace app {
       m_forwardEditor->query.clear();
     } else if (step == 3) {
       click("forward:check:99001");
+      const auto premium = m_account.premiumType;
+      const auto fallback = m_preferences.emojiImageLinks;
+      m_account.premiumType = 0;
+      m_preferences.emojiImageLinks = true;
+      pasteControl("forward:comment", ":project_1:");
+      require(
+          m_forwardEditor->comment == ":project_1:",
+          "Forward comments keep an unusable server shortcode literal even when normal image-link fallback is enabled"
+      );
+      m_account.premiumType = premium;
+      m_preferences.emojiImageLinks = fallback;
+      m_inputs.at("forward:comment")->selectAll();
       pasteControl("forward:comment", "A small note ");
       click("forward:emoji");
     } else if (step == 4) {

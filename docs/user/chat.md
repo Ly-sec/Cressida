@@ -372,10 +372,26 @@ like the emoji picker.
 Choosing a suggestion inserts it without sending the message. Mentions display
 readable names and emoji display their images while you compose.
 
-Typing `:tm:` converts it to the text-style trademark symbol, including directly
-after a word: `Cressida:tm:` becomes Cressida™. This also works in message
-edits, forward comments and forum bodies. Code, links and escaped `\:tm:` stay
-literal.
+Complete an emoji shortcode such as `:pensive:` to turn it into 😔 without
+choosing a suggestion. Known server emoji names also convert. Shortcodes ignore
+letter case and also convert when pasted. This works in the composer, message
+edits, forward comments and forum bodies. Code, links, escaped shortcodes such
+as `\:pensive:` and unknown names stay literal. Undo restores the previous
+draft.
+
+If several emoji share a name, frequently used choices come first, followed by
+emoji from the current server. Autocomplete lets you pick a different match.
+Server emoji follow the existing eligibility and **Emoji image links** setting.
+Forward comments only convert emoji usable in every selected destination. An
+unknown server name stays literal until its emoji list has loaded.
+
+With **Emoji image links** enabled, unsupported server emoji send as image
+links. Cressida displays those links as emoji alongside text and other emoji,
+including in replies, without a duplicate image preview. Code and spoilers keep
+their literal links. **Copy Text** still copies the original message content.
+
+Typing `:tm:` keeps the text-style trademark symbol, including directly after a
+word: `Cressida:tm:` becomes Cressida™.
 
 ### Emoji and sticker details
 

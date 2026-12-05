@@ -862,7 +862,56 @@ namespace app {
           "After recovery the user can restore the retained message manually"
       );
       clearOutgoing();
-      std::clog << "Offline outgoing messages, confirmation ordering, recovery and cleanup passed\n";
+      prepareEmojiPicker();
+      m_account.premiumType = 0;
+      m_preferences.emojiImageLinks = true;
+      focusControl("composer");
+      m_inputs.at("composer")->selectAll();
+      pasteControl("composer", ":umbriel:");
+      const auto* animated = m_emojiCatalog.find("800000000000000000");
+      require(
+          animated && m_drafts[m_channelId] == animated->token(),
+          "A typed animated shortcode remains a native draft token"
+      );
+      const auto original = m_drafts[m_channelId];
+      send();
+      require(
+          m_pendingSends.size() == 1
+              && m_pendingSends.begin()->second.preview.content == api::emojiImageLink(*animated)
+              && m_pendingSends.begin()->second.draft == original,
+          "The actual send path queues an animated image link while retaining its original draft"
+      );
+      const auto nonce = lastNonce();
+      api::Event failed{.operation = api::Operation::Send, .resource = m_channelId};
+      failed.nonce = nonce;
+      failed.error = "Synthetic image-link send failure";
+      outgoingResult(failed);
+      restoreOutgoing(nonce);
+      require(
+          m_pendingSends.empty() && m_drafts[m_channelId] == original,
+          "Restoring an uncertain image-link send returns the original emoji token for explicit editing"
+      );
+      m_account.premiumType = 2;
+      send();
+      require(
+          m_pendingSends.size() == 1 && m_pendingSends.begin()->second.preview.content == original,
+          "The same restored draft stays native when the account can send the animated emoji"
+      );
+      clearOutgoing();
+      const auto other = std::ranges::find_if(m_guilds, [&](const auto& guild) { return guild.id != m_guildId; });
+      require(other != m_guilds.end(), "The outgoing replay includes an external emoji server");
+      const api::Emoji external{.id = "899999999999999999", .name = "external_shortcut", .guild = other->id};
+      m_emojiCatalog.setGuild(other->id, {external});
+      m_account.premiumType = 0;
+      pasteControl("composer", ":external_shortcut:");
+      require(m_drafts[m_channelId] == external.token(), "A typed external shortcode uses its cached server identity");
+      send();
+      require(
+          m_pendingSends.size() == 1 && m_pendingSends.begin()->second.preview.content == api::emojiImageLink(external),
+          "The actual send path also replaces an unsupported static external emoji with its image link"
+      );
+      clearOutgoing();
+      std::clog << "Offline outgoing messages, emoji image links, confirmation ordering, recovery and cleanup passed\n";
     }
     m_window.invalidate();
   }

@@ -284,56 +284,103 @@ namespace app {
     });
   }
 
-  bool ChatInput::completeTrademark(std::string_view inserted) {
-    constexpr std::string_view shortcode = ":tm:", symbol = "\u2122\uFE0E";
-    if (hasPreedit() || inserted.empty())
+  bool ChatInput::completeEmojiShortcodes(std::string_view inserted) {
+    if (hasPreedit() || !inserted.contains(':'))
       return false;
     const auto state = textInputState();
-    const auto begin = std::min(state.anchor, state.cursor), end = std::max(state.anchor, state.cursor);
+    const auto begin = static_cast<std::size_t>(std::min(state.anchor, state.cursor));
+    const auto end = static_cast<std::size_t>(std::max(state.anchor, state.cursor));
     auto text = value();
     text.replace(begin, end - begin, inserted);
     const auto caret = begin + inserted.size();
-    if (caret < shortcode.size()
-        || std::string_view(text).substr(caret - shortcode.size(), shortcode.size()) != shortcode)
+    if (text.size() > maximumComposerBytes || !g_utf8_validate(text.data(), text.size(), nullptr))
       return false;
-    const auto start = caret - shortcode.size();
+    const auto styles = plainParser(text, true).styles;
+    const auto tokens = composerTokens(text);
+    std::size_t tokenIndex = 0, tokenEnd = 0;
+    std::map<std::string, std::string> resolved;
+    std::string converted;
+    std::size_t copied = 0, convertedCaret = caret;
     std::size_t fence = 0;
-    for (std::size_t at = 0; at < start;) {
+    for (std::size_t at = 0; at < caret;) {
+      while (tokenIndex < tokens.size() && tokens[tokenIndex].end <= at)
+        tokenEnd = tokens[tokenIndex++].end;
+      if (tokenIndex < tokens.size() && tokens[tokenIndex].begin <= at) {
+        at = tokenEnd = tokens[tokenIndex++].end;
+        continue;
+      }
       if (text[at] == '\\') {
-        if (at + 1 == start)
-          return false;
-        at += 2;
+        at += std::min<std::size_t>(2, caret - at);
+        continue;
       } else if (text[at] == '`') {
         auto next = at + 1;
-        while (next < start && text[next] == '`')
+        while (next < caret && text[next] == '`')
           ++next;
         if (!fence)
           fence = next - at;
         else if (fence == next - at)
           fence = 0;
         at = next;
-      } else
+        continue;
+      }
+      if (fence || text[at] != ':' || (styles[at] & (ComposerCode | ComposerLink | ComposerMarker))) {
         ++at;
+        continue;
+      }
+      const auto closing = text.find(':', at + 1);
+      if (closing == std::string::npos || closing >= caret)
+        break;
+      const auto name = std::string_view(text).substr(at + 1, closing - at - 1);
+      if (name.empty() || !std::ranges::all_of(name, [](unsigned char ch) {
+            return g_ascii_isalnum(ch) || ch == '_' || ch == '-' || ch == '+';
+          })) {
+        ++at;
+        continue;
+      }
+      const auto start = at;
+      at = closing + 1;
+      if (closing < begin)
+        continue;
+      const auto wordStart = text.find_last_of(" \t\r\n", start);
+      const auto wordBegin = std::max(tokenEnd, wordStart == std::string::npos ? 0 : wordStart + 1);
+      const auto word = std::string_view(text).substr(wordBegin, at - wordBegin);
+      if (word.contains("://")
+          || word.contains('<')
+          || word.contains("](")
+          || word.starts_with("www.")
+          || word.starts_with("mailto:"))
+        continue;
+      std::string alias(name);
+      for (auto& ch : alias)
+        ch = g_ascii_tolower(ch);
+      auto [known, fresh] = resolved.try_emplace(alias);
+      if (fresh)
+        known->second = alias == "tm" ? std::string("\u2122\uFE0E")
+            : m_emojiResolver         ? m_emojiResolver(alias)
+                                      : std::string{};
+      const auto& symbol = known->second;
+      if (symbol.empty())
+        continue;
+      converted.append(text, copied, start - copied);
+      converted += symbol;
+      copied = at;
+      convertedCaret -= at - start;
+      convertedCaret += symbol.size();
     }
-    if (fence || text.size() > maximumComposerBytes)
+    if (!copied)
       return false;
-    const auto wordStart = text.find_last_of(" \t\r\n", start);
-    const auto word = std::string_view(text).substr(
-        wordStart == std::string::npos ? 0 : wordStart + 1, caret - (wordStart == std::string::npos ? 0 : wordStart + 1)
-    );
-    if (word.contains("://") || word.contains('<') || word.contains("]("))
+    converted.append(text, copied, text.size() - copied);
+    if (converted.size() > maximumComposerBytes)
       return false;
-    const auto styles = plainParser(text, true).styles;
-    if (styles[start] & (ComposerCode | ComposerLink))
-      return false;
-    text.replace(start, shortcode.size(), symbol);
-    if (text.size() > maximumComposerBytes)
-      return false;
-    return applyEdit(std::move(text), start + symbol.size(), start + symbol.size());
+    return applyEdit(std::move(converted), convertedCaret, convertedCaret);
   }
 
   void ChatInput::textInputApplyEdit(const TextInputEdit& edit) {
-    if (edit.hasCommitText && !edit.hasDelete && !edit.hasPreedit && !edit.submit && completeTrademark(edit.commitText))
+    if (edit.hasCommitText
+        && !edit.hasDelete
+        && !edit.hasPreedit
+        && !edit.submit
+        && completeEmojiShortcodes(edit.commitText))
       return;
     Input::textInputApplyEdit(edit);
   }

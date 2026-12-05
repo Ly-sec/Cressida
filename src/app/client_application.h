@@ -862,6 +862,7 @@ namespace app {
     void clearEmojiState();
     void emojiEvent(api::Event& event);
     void pickEmoji(const std::string& key);
+    std::string emojiShortcode(std::string_view name, const std::string& input) const;
     void recordEmojiUse(const std::string& key);
     void favoriteEmoji(const std::string& key);
     void prepareStickers();

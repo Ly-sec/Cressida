@@ -34,6 +34,77 @@ int main(int argc, char** argv) {
         catalog.find("thumbsup") && catalog.find("thumbsup")->unicode == "👍",
         "Resolve common aliases for favorites and search"
     );
+    {
+      app::EmojiCatalog shortcodes;
+      shortcodes.load(
+          std::filesystem::path(argv[1]) / "emoji.json", std::filesystem::path(argv[1]) / "emoji-aliases.json"
+      );
+      const api::Emoji first{.id = "1001", .name = "party", .guild = "456"};
+      const api::Emoji second{.id = "1002", .name = "party", .guild = "456"};
+      const api::Emoji external{.id = "2001", .name = "party", .guild = "789"};
+      const api::Emoji animated{.id = "1003", .name = "moving", .guild = "456", .animated = true};
+      const api::Emoji missing{.id = "1004", .name = "missing", .guild = "456", .available = false};
+      const api::Emoji collision{.id = "1005", .name = "thumbsup", .guild = "456"};
+      shortcodes.setGuild("456", {second, first, animated, missing, collision});
+      shortcodes.setGuild("789", {external});
+      std::map<std::string, std::size_t> usage;
+      const auto resolve = [&](std::string_view name, const std::string& guild, int premium, bool fallback) {
+        return shortcodes.shortcode(name, guild, usage, [&](const auto& emoji) {
+          return fallback || !api::emojiNeedsImage(emoji, guild, premium);
+        });
+      };
+      require(
+          resolve("PaRtY", "456", 0, false)->id == first.id, "Exact server names ignore case and retain stable ID ties"
+      );
+      require(
+          resolve("party", "", 0, false) == nullptr, "Unsupported server emoji stay literal in DMs without fallback"
+      );
+      require(
+          resolve("moving", "456", 0, false) == nullptr,
+          "Animated server emoji require existing premium or fallback eligibility"
+      );
+      const auto* moving = resolve("moving", "456", 2, false);
+      require(moving && moving->token().starts_with("<a:"), "Animated shortcodes retain the native animated token");
+      require(
+          resolve("moving", "456", 0, true)->token() == animated.token()
+              && shortcodes.messageContent(animated.token(), "456", 0, true) == api::emojiImageLink(animated),
+          "Fallback-eligible shortcodes keep native draft tokens for the existing send-time image-link conversion"
+      );
+      require(
+          !resolve("missing", "456", 2, false) && resolve("missing", "456", 0, true)->id == missing.id,
+          "Unavailable server emoji follow the existing image-link setting"
+      );
+      usage = {{external.id, 0}, {second.id, 1}};
+      require(
+          resolve("party", "456", 2, false)->id == external.id,
+          "Duplicate names use autocomplete's usage ordering before server priority"
+      );
+      usage.clear();
+      require(
+          resolve("thumbsup", "456", 2, false)->id == collision.id,
+          "Current-server names use the same priority as autocomplete when usage ties"
+      );
+      usage[shortcodes.find("thumbsup")->key()] = 0;
+      require(
+          resolve("thumbsup", "456", 2, false)->unicode == "👍",
+          "A more frequently used Unicode alias retains autocomplete priority"
+      );
+      require(!resolve(first.id, "456", 2, false), "A bare custom ID is never mistaken for a shortcode name");
+      auto renamed = first;
+      renamed.name = "renamed";
+      shortcodes.setGuild("456", {renamed});
+      require(
+          resolve("renamed", "456", 0, false)->id == first.id && resolve("party", "456", 2, false)->id == external.id,
+          "Catalog replacement updates name indices without retaining renamed or deleted server emoji"
+      );
+      shortcodes.setGuild("789", {});
+      require(!resolve("party", "456", 2, false), "Deleting the final matching catalog removes its shortcode");
+      shortcodes.clearGuilds();
+      require(
+          !resolve("renamed", "456", 2, false) && resolve("pensive", "456", 0, false)->unicode == "😔",
+          "Account reset clears custom name indices while retaining bundled Unicode aliases"
+      );
+    }
     const auto emojis = api::parseGuildEmojis(
         nlohmann::json::array(
             {{{"id", "123456789012345678"}, {"name", "umbriel"}, {"animated", true}},

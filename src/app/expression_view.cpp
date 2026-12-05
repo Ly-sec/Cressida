@@ -177,13 +177,20 @@ namespace app {
     prepareEmojiPicker();
     prepareStickers();
     m_showMembers = false;
+    m_preferences.emojiImageLinks = true;
     const auto* emoji = m_emojiCatalog.find(m_emojiCatalog.guild(m_guilds.front().id).front());
+    const auto* still = m_emojiCatalog.find("800000000000000001");
+    const auto named = api::emojiImageLink(*emoji);
+    const auto urlStart = named.find("https://");
+    const auto url = named.substr(urlStart, named.size() - urlStart - 1);
+    const auto bare = "https://cdn.discordapp.com" + api::emojiPath(still->id, false) + "?name=" + still->name;
     m_messages = {
-        {"89001", m_channelId, "Maya", "Names " + emoji->token() + " 👍🏽 and ||<:hidden:899999999999999998>||",
+        {"89001", m_channelId, "Maya", "Names " + named + " " + bare + " 👍🏽 and ||<:hidden:899999999999999998>||",
          "2026-11-02T14:00:00Z", "11"},
         {"89002", m_channelId, "Maya", "<:outside:899999999999999999>", "2026-11-02T14:01:00Z", "11"},
         {"89003", m_channelId, "Maya", "A sticker", "2026-11-02T14:02:00Z", "11"}
     };
+    m_messages.front().embeds = {{.url = url, .type = "image", .thumbnail = {url}}};
     m_messages.back().stickers = {m_stickers.at(m_guilds.front().id).front()};
     m_history.restoreLatest(m_messages, true);
   }
@@ -215,6 +222,15 @@ namespace app {
     const auto known = m_emojiCatalog.guild(m_guilds.front().id).front();
     const auto step = m_demoInteractionStep++;
     if (step == 0) {
+      const auto& layout = m_messageLayouts.at("89001").layout;
+      require(
+          layout.pictures.empty()
+              && layout.plainText.starts_with("Names ")
+              && std::ranges::count_if(
+                     layout.runs, [](const auto& run) { return !run.image.empty() && !run.style.spoiler; }
+                 ) == 2,
+          "Captioned named and bare image links render as inline emoji without duplicate previews"
+      );
       require(
           m_chatEmojiTargets.contains(known) && m_chatEmojiTargets.contains("👍🏽"),
           "Custom and whole-grapheme Unicode emoji expose information targets"

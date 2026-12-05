@@ -203,6 +203,28 @@ namespace app {
     }
     m_completionDirty = true;
   }
+  std::string ClientApplication::emojiShortcode(std::string_view name, const std::string& input) const {
+    const auto frequent = m_emojiCatalog.frequentKeys(m_recentEmojis, m_emojiPreferences.frequent);
+    std::map<std::string, std::size_t> usage;
+    for (std::size_t i = 0; i < frequent.size(); ++i)
+      usage[frequent[i]] = i;
+    const auto* emoji = m_emojiCatalog.shortcode(name, m_dmMode ? "" : m_guildId, usage, [&](const auto& candidate) {
+      if (candidate.id.empty())
+        return true;
+      if (std::ranges::find(m_guilds, candidate.guild, &api::Guild::id) == m_guilds.end())
+        return false;
+      if (input == "forward:comment" && m_forwardEditor && m_dialogKind == "forward")
+        return commentEmojiAvailable(
+            candidate, m_forwardEditor->selected, m_account.premiumType.value_or(0),
+            [this](const auto& guild, const auto& channel) {
+              return channelAllows(guild, channel, api::permission::useExternalEmojis);
+            }
+        );
+      return m_preferences.emojiImageLinks
+          || !api::emojiNeedsImage(candidate, m_dmMode ? "" : m_guildId, m_account.premiumType.value_or(0));
+    });
+    return emoji ? emoji->token() : std::string{};
+  }
   void ClientApplication::pickEmoji(const std::string& key) {
     const auto* emoji = m_emojiCatalog.find(key);
     if (m_forwardEditor && m_forwardEditor->emoji && m_dialogKind == "forward") {

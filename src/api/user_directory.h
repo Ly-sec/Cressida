@@ -44,6 +44,9 @@ namespace api {
     // An empty server map removes its cached member avatars. An empty avatar
     // within that map explicitly selects the member's global avatar.
     std::map<std::string, std::map<std::string, std::string>> guildAvatars;
+    // Omitted members retain their join date. Empty dates revoke stale history
+    // fallbacks after an explicit clear or a member removal.
+    std::map<std::string, std::map<std::string, std::string>> guildJoinedAt;
   };
 
   // Project only the edited target from a successful settings response. Mute
@@ -67,6 +70,9 @@ namespace api {
     std::vector<rpc::Activity> activities(const std::string& user) const;
     UserCosmetics cosmetics(const std::string& user, const std::string& guild = {}) const;
     std::string profileAvatar(const UserProfile& profile) const;
+    std::optional<std::string> memberJoinedAt(
+        const std::string& guild, const std::string& user, const std::optional<std::string>& fallback = {}
+    ) const;
     int relationship(const std::string& user) const;
     bool ignored(const std::string& user) const;
     std::vector<Account> relatedUsers() const;
@@ -87,6 +93,8 @@ namespace api {
     std::map<std::string, std::string> m_avatars;
     std::map<std::string, std::map<std::string, std::string>> m_guildAvatars;
     std::size_t m_guildAvatarCount = 0;
+    std::map<std::string, std::map<std::string, std::string>> m_guildJoinedAt;
+    std::size_t m_guildJoinedAtCount = 0;
     std::map<std::string, std::string> m_names, m_statuses, m_globalStatuses;
     std::map<std::string, std::map<std::string, std::string>> m_guildStatuses;
     std::map<std::string, UserCustomStatus> m_customStatuses, m_globalCustomStatuses;

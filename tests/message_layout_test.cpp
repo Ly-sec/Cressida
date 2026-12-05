@@ -2,6 +2,7 @@
 #include "app/discord_timestamp.h"
 #include "app/emoji_catalog.h"
 #include "app/layout_metrics.h"
+#include "app/member_badge.h"
 #include "app/message_layout.h"
 #include "app/message_log_layout.h"
 #include "app/message_time.h"
@@ -22,6 +23,32 @@ int main(int argc, char** argv) {
       throw std::runtime_error(message);
   };
   try {
+    {
+      const auto now = *app::messageTime("2026-12-05T12:00:00Z");
+      require(
+          app::newMemberExpiry("2026-12-05T12:00:00Z", now) == now + app::newMemberDuration,
+          "New-member status starts at the reported join instant"
+      );
+      require(
+          app::newMemberExpiry("2026-11-28T12:00:00.001Z", now) == now + std::chrono::milliseconds(1),
+          "New-member status retains the final millisecond of its first week"
+      );
+      for (const std::string date :
+           {"2026-11-28T12:00:00Z", "2026-12-05T12:00:01Z", "2026-02-30T12:00:00Z", "invalid", ""})
+        require(
+            !app::newMemberExpiry(date, now), "Expired, future, malformed and absent join dates never show a badge"
+        );
+      const auto fit = app::fitMessageHeader(400, 0, false, true, true, 30, 70, 0, true);
+      const auto plain = app::fitMessageHeader(400, 0, false, true, true, 30, 70, 0);
+      require(
+          fit.tagFits && fit.newMemberFits && plain.nameMax - fit.nameMax == app::layout::MemberBadge::advance,
+          "Header measurement reserves the newcomer badge alongside the server tag and role icon"
+      );
+      require(
+          !app::fitMessageHeader(50, 0, false, true, true, 30, 70, 0, true).newMemberFits,
+          "Constrained headers omit newcomer decoration before crowding the author and role icon"
+      );
+    }
     const app::MessageMeasure editMeasure = [](std::string_view text, const app::MessageStyle& style) {
       return static_cast<float>(text.size()) * style.size * .5F;
     };

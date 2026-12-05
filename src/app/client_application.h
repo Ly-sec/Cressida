@@ -788,6 +788,12 @@ namespace app {
     bool guildProfileAction(const Hit& hit);
     void prepareGuildTagDemo();
     void demoGuildTagStep();
+    void prepareNewMemberDemo();
+    void demoNewMemberStep();
+    static constexpr int newMemberReplayFrames = 8;
+    static constexpr int newMemberReplayFrameLimit = 180;
+    std::optional<std::chrono::sys_time<std::chrono::milliseconds>> newMemberExpiry(const api::Message& message) const;
+    float drawNewMemberBadge(Node& parent, float x, float y, std::chrono::sys_time<std::chrono::milliseconds> expiry);
     void send();
     void rectangle(
         Node& parent, float x, float y, float w, float h, Color fill, float radius = 0, Color border = {},
@@ -1409,6 +1415,8 @@ namespace app {
     std::string m_channelCreateFilter;
     float m_channelCreateScroll = 0;
     Timer m_channelMuteTimer;
+    Timer m_newMemberTimer;
+    std::optional<std::chrono::sys_time<std::chrono::milliseconds>> m_newMemberDeadline;
     float m_contextScroll = 0, m_contextFullHeight = 0;
     std::map<std::string, api::GuildUpdate> m_guildUpdates;
     Hit m_guildTooltipBounds{};

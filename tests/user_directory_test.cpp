@@ -16,6 +16,51 @@ int main() {
   try {
     {
       api::UserDirectory gateway, view;
+      const auto dispatch = [&](std::string_view type, const json& data) { view.apply(gateway.consume(type, data)); };
+      const std::string joined = "2026-12-01T10:00:00Z";
+      const auto member = [&](const json& date) { return json{{"user", {{"id", "8"}}}, {"joined_at", date}}; };
+      dispatch(
+          "READY",
+          {{"guilds", json::array({{{"id", "10"}}})}, {"merged_members", json::array({json::array({member(joined)})})}}
+      );
+      require(
+          view.memberJoinedAt("10", "8") == joined && !view.memberJoinedAt("11", "8"),
+          "Initial join dates remain server scoped through typed worker updates"
+      );
+      dispatch("GUILD_MEMBER_UPDATE", {{"guild_id", "10"}, {"user", {{"id", "8"}}}, {"nick", "New name"}});
+      require(view.memberJoinedAt("10", "8") == joined, "Partial member updates preserve join dates");
+      dispatch("MESSAGE_CREATE", {{"guild_id", "11"}, {"author", {{"id", "8"}}}, {"member", {{"joined_at", joined}}}});
+      require(view.memberJoinedAt("11", "8") == joined, "Message member payloads hydrate known join dates");
+      dispatch(
+          "GUILD_MEMBER_LIST_UPDATE",
+          {{"guild_id", "10"}, {"ops", json::array({{{"op", "UPDATE"}, {"item", {{"member", member(nullptr)}}}}})}}
+      );
+      require(view.memberJoinedAt("10", "8", joined) == "", "An explicit clear revokes stale history join dates");
+      dispatch("GUILD_MEMBERS_CHUNK", {{"guild_id", "10"}, {"members", json::array({member(joined)})}});
+      require(view.memberJoinedAt("10", "8") == joined, "Member chunks can restore an explicitly reported join date");
+      dispatch("GUILD_MEMBER_REMOVE", {{"guild_id", "10"}, {"user", {{"id", "8"}}}});
+      require(view.memberJoinedAt("10", "8", joined) == "", "Removed members cannot regain a badge from old history");
+      dispatch("GUILD_MEMBER_ADD", {{"guild_id", "10"}, {"user", {{"id", "8"}}}, {"joined_at", joined}});
+      dispatch("GUILD_DELETE", {{"id", "10"}, {"unavailable", true}});
+      require(
+          view.memberJoinedAt("10", "8") == joined, "Temporary server unavailability preserves membership metadata"
+      );
+      dispatch("GUILD_DELETE", {{"id", "10"}});
+      require(!view.memberJoinedAt("10", "8"), "Leaving a server removes its join dates");
+      dispatch("READY", json::object());
+      require(!view.memberJoinedAt("11", "8"), "Account replacement clears member join metadata");
+      api::Message message =
+          api::parseMessages(
+              nlohmann::json::array({{{"id", "90"}, {"author", {{"id", "8"}}}, {"member", {{"joined_at", joined}}}}})
+          ).front();
+      require(message.memberJoinedAt == joined, "History messages retain a bounded join-date fallback");
+      api::parseMessagePatch({{"content", "Edited"}}).apply(message);
+      require(message.memberJoinedAt == joined, "Message edits preserve omitted membership metadata");
+      api::parseMessagePatch({{"member", {{"joined_at", nullptr}}}}).apply(message);
+      require(message.memberJoinedAt == "", "Explicit message-member clears revoke the fallback");
+    }
+    {
+      api::UserDirectory gateway, view;
       const json activity{
           {"name", "Synthetic player"},     {"type", 3},
           {"details", "A private fixture"}, {"state", "Synthetic creator"},

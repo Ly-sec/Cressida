@@ -14,6 +14,7 @@ namespace api {
     constexpr std::size_t maximumActivities = 64, maximumStatusBytes = 512, maximumStatusEmojiBytes = 128;
     constexpr std::size_t maximumPresenceGuilds = 1000;
     constexpr std::size_t maximumAvatarGuilds = 1000;
+    constexpr std::size_t maximumMemberGuilds = 1000;
     constexpr int customActivityType = 4;
     std::string text(const nlohmann::json& value, const char* key) {
       const auto field = value.find(key);
@@ -191,6 +192,8 @@ namespace api {
       m_avatars.clear();
       m_guildAvatars.clear();
       m_guildAvatarCount = 0;
+      m_guildJoinedAt.clear();
+      m_guildJoinedAtCount = 0;
       m_statuses.clear();
       m_customStatuses.clear();
       m_activities.clear();
@@ -265,6 +268,29 @@ namespace api {
         if (!target.contains(id))
           ++m_guildAvatarCount;
         target[id] = avatar;
+      }
+    }
+    for (const auto& [guild, users] : update.guildJoinedAt) {
+      if (!validSnowflake(guild))
+        continue;
+      if (users.empty()) {
+        if (const auto at = m_guildJoinedAt.find(guild); at != m_guildJoinedAt.end()) {
+          m_guildJoinedAtCount -= at->second.size();
+          m_guildJoinedAt.erase(at);
+        }
+        continue;
+      }
+      if (!m_guildJoinedAt.contains(guild) && m_guildJoinedAt.size() >= maximumMemberGuilds)
+        continue;
+      auto& target = m_guildJoinedAt[guild];
+      for (const auto& [id, joined] : users) {
+        if (!validSnowflake(id)
+            || joined.size() > maximumMemberJoinBytes
+            || (!target.contains(id) && m_guildJoinedAtCount >= maxUsers))
+          continue;
+        if (!target.contains(id))
+          ++m_guildJoinedAtCount;
+        target[id] = joined;
       }
     }
     for (const auto& [id, muted] : update.mutedChannels)
@@ -681,6 +707,16 @@ namespace api {
         return;
       if (account)
         recordTag(*account);
+      if (const auto joined = member.find("joined_at");
+          type == "GUILD_MEMBER_REMOVE" || (joined != member.end() && (joined->is_null() || joined->is_string()))) {
+        const std::string_view date = type == "GUILD_MEMBER_REMOVE" || joined->is_null()
+            ? std::string_view{}
+            : joined->get_ref<const std::string&>();
+        if (date.size() <= maximumMemberJoinBytes
+            && (changes.guildJoinedAt.contains(guild) || changes.guildJoinedAt.size() < maximumMemberGuilds)
+            && (changes.guildJoinedAt[guild].contains(id) || changes.guildJoinedAt[guild].size() < maxUsers))
+          changes.guildJoinedAt[guild][id] = date;
+      }
       const auto avatar = type == "GUILD_MEMBER_REMOVE" ? std::optional(std::string{}) : avatarHash(member);
       if (avatar
           && (changes.guildAvatars.contains(guild) || changes.guildAvatars.size() < maximumAvatarGuilds)
@@ -714,8 +750,10 @@ namespace api {
     };
     members(data);
     if (type == "GUILD_DELETE" && (!data.contains("unavailable") || data["unavailable"] != true))
-      if (const auto guild = text(data, "id"); validSnowflake(guild))
+      if (const auto guild = text(data, "id"); validSnowflake(guild)) {
         changes.guildAvatars[guild].clear();
+        changes.guildJoinedAt[guild].clear();
+      }
     if (data.contains("member") && data.contains("author") && data["author"].is_object())
       recordMember(data["member"], text(data, "guild_id"), &data["author"]);
     if (const auto guilds = data.find("guilds"); guilds != data.end() && guilds->is_array())
@@ -756,6 +794,14 @@ namespace api {
         }
       }
     return result;
+  }
+  std::optional<std::string> UserDirectory::memberJoinedAt(
+      const std::string& guild, const std::string& user, const std::optional<std::string>& fallback
+  ) const {
+    if (const auto server = m_guildJoinedAt.find(guild); server != m_guildJoinedAt.end())
+      if (const auto member = server->second.find(user); member != server->second.end())
+        return member->second;
+    return fallback;
   }
   std::string UserDirectory::profileAvatar(const UserProfile& profile) const {
     const auto& id = profile.user.id;

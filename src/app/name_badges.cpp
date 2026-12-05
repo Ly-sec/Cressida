@@ -1,16 +1,74 @@
 #include "app/client_application.h"
+#include "app/member_badge.h"
 #include "app/theme.h"
 #include "render/core/texture_manager.h"
+#include "render/scene/glyph_node.h"
 #include "render/scene/image_node.h"
+#include "render/text/glyph_registry.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <ctime>
+#include <format>
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
 namespace app {
   using namespace theme;
+  namespace {
+    std::string memberJoinFixture(std::chrono::seconds age) {
+      const auto instant = std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now() - age);
+      const auto second = std::chrono::floor<std::chrono::seconds>(instant);
+      const auto date = std::chrono::system_clock::to_time_t(second);
+      std::tm utc{};
+      gmtime_r(&date, &utc);
+      std::array<char, api::maximumMemberJoinBytes> buffer{};
+      std::strftime(buffer.data(), buffer.size(), "%Y-%m-%dT%H:%M:%S", &utc);
+      return std::string(buffer.data()) + std::format(".{:03}Z", (instant - second).count());
+    }
+  } // namespace
+
+  std::optional<std::chrono::sys_time<std::chrono::milliseconds>>
+  ClientApplication::newMemberExpiry(const api::Message& message) const {
+    if (m_dmMode || message.authorBot)
+      return {};
+    const auto guild = std::ranges::find(m_guilds, m_guildId, &api::Guild::id);
+    if (guild == m_guilds.end() || std::ranges::find(guild->features, "COMMUNITY") == guild->features.end())
+      return {};
+    return app::newMemberExpiry(m_userDirectory.memberJoinedAt(m_guildId, message.authorId, message.memberJoinedAt));
+  }
+  float ClientApplication::drawNewMemberBadge(
+      Node& parent, float x, float y, std::chrono::sys_time<std::chrono::milliseconds> expiry
+  ) {
+    using B = layout::MemberBadge;
+    glyph(parent, x, y, B::size, "seedling-filled", success);
+    float ox = 0, oy = 0;
+    for (auto* node = &parent; node && node != m_scene.get(); node = node->parent()) {
+      ox += node->x();
+      oy += node->y();
+    }
+    if (hovered(x + ox, y + oy, B::size, B::size)) {
+      m_tooltip = "I'm new here, say hi!";
+      m_tooltipX = x + ox + B::size / 2;
+      m_tooltipY = y + oy;
+    }
+    if (!m_newMemberTimer.active() || !m_newMemberDeadline || expiry < *m_newMemberDeadline) {
+      m_newMemberDeadline = expiry;
+      m_newMemberTimer.start(
+          std::max(
+              std::chrono::milliseconds(1),
+              expiry - std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now())
+          ),
+          [this] {
+            m_newMemberDeadline.reset();
+            m_window.invalidate();
+          }
+      );
+    }
+    return B::advance;
+  }
 
   float ClientApplication::drawGuildTag(
       Node& parent, float x, float y, float available, const std::optional<api::GuildTag>& tag, bool clickable,
@@ -128,6 +186,104 @@ namespace app {
       m_preferences.showGuildTags = false;
   }
 
+  void ClientApplication::prepareNewMemberDemo() {
+    m_showMembers = false;
+    m_preferences.showGuildTags = m_preferences.showRoleIcons = true;
+    m_messages = {
+        {"95001", m_channelId, "Maya", "A new member can keep the server tag and role icon.", "2026-12-01T10:00:00Z",
+         "11"}
+    };
+    prepareGuildTagDemo();
+    auto guild = std::ranges::find(m_guilds, m_guildId, &api::Guild::id);
+    guild->features.push_back("COMMUNITY");
+    m_messages.front().memberJoinedAt = memberJoinFixture(std::chrono::days(1));
+    m_history.restoreLatest(m_messages, true);
+  }
+  void ClientApplication::demoNewMemberStep() {
+    const auto require = [](bool value, const char* text) {
+      if (!value)
+        throw std::runtime_error(text);
+    };
+    std::vector<layout::Frame> badges;
+    int identityImages = 0;
+    const auto inspect = [&](auto&& self, const Node& node, float x, float y) -> void {
+      x += node.x();
+      y += node.y();
+      if (node.type() == NodeType::Glyph
+          && static_cast<const GlyphNode&>(node).codepoint() == GlyphRegistry::lookup("seedling-filled"))
+        badges.push_back({x - node.x(), y - node.y(), layout::MemberBadge::size, layout::MemberBadge::size});
+      if (node.type() == NodeType::Image
+          && static_cast<const ImageNode&>(node).textureId() == m_images.at("demo-profile-badge").texture.id)
+        ++identityImages;
+      for (const auto& child : node.children())
+        self(self, *child, x, y);
+    };
+    inspect(inspect, *m_scene, -m_scene->x(), -m_scene->y());
+    const auto dispatch = [&](const std::string& type, nlohmann::json data) {
+      data["guild_id"] = m_guildId;
+      data["user"] = {{"id", "11"}};
+      api::UserDirectory gateway;
+      m_userDirectory.apply(gateway.consume(type, data));
+    };
+    const auto step = m_demoInteractionStep;
+    if (step == 0) {
+      require(
+          badges.size() == 1 && m_newMemberTimer.active(),
+          "A recent history join date paints one newcomer badge and schedules its expiry"
+      );
+      require(
+          std::ranges::any_of(m_hits, [](const auto& hit) { return hit.action == Action::GuildProfile; })
+              && identityImages >= 2,
+          "Server tags and role icons coexist with the newcomer badge"
+      );
+      const auto& badge = badges.front();
+      m_window.motion(
+          badge.x + badge.width / 2,
+          badge.y + badge.height / 2 + m_window.titlebarHeight() - layout::Window::titlebarHeight
+      );
+    } else if (step == 1) {
+      require(m_tooltip == "I'm new here, say hi!", "The native pointer shows the newcomer tooltip");
+      m_preferences.showGuildTags = m_preferences.showRoleIcons = false;
+    } else if (step == 2) {
+      require(badges.size() == 1, "The newcomer badge is independent of tag and role-icon preferences");
+      m_preferences.showGuildTags = m_preferences.showRoleIcons = true;
+      dispatch("GUILD_MEMBER_UPDATE", {{"joined_at", memberJoinFixture(newMemberDuration + std::chrono::seconds(1))}});
+    } else if (step == 3) {
+      require(badges.empty(), "Live expired membership overrides a recent historical join date");
+      dispatch("GUILD_MEMBER_UPDATE", {{"joined_at", memberJoinFixture(newMemberDuration - std::chrono::seconds(1))}});
+    } else if (step == 4) {
+      require(
+          badges.size() == 1 && m_newMemberTimer.active(), "An explicit recent membership update restores the badge"
+      );
+    } else if (step == 5) {
+      if (!badges.empty() || m_newMemberTimer.active()) {
+        m_window.invalidate();
+        return;
+      }
+      require(
+          !newMemberExpiry(m_messages.front()),
+          "The owning-loop deadline removes the badge without another network update"
+      );
+      dispatch("GUILD_MEMBER_REMOVE", nlohmann::json::object());
+    } else if (step == 6) {
+      require(
+          badges.empty() && !newMemberExpiry(m_messages.front()), "Member removal cannot revive a historical badge"
+      );
+      dispatch("GUILD_MEMBER_ADD", {{"joined_at", memberJoinFixture(std::chrono::days(1))}});
+      m_dmMode = true;
+    } else if (step == 7) {
+      require(badges.empty() && !newMemberExpiry(m_messages.front()), "DM headers never show server newcomer status");
+      m_dmMode = false;
+      m_messages.front().authorBot = true;
+      require(!newMemberExpiry(m_messages.front()), "Application authors never receive newcomer badges");
+      m_messages.front().authorBot = false;
+      std::ranges::find(m_guilds, m_guildId, &api::Guild::id)->features.clear();
+      require(!newMemberExpiry(m_messages.front()), "Ordinary servers do not show community newcomer badges");
+      std::clog << "Offline new-member badge, tooltip, live updates and timed expiry replay passed\n";
+    }
+    ++m_demoInteractionStep;
+    m_window.invalidate();
+  }
   void ClientApplication::demoGuildTagStep() {
     const auto require = [](bool ok, const char* message) {
       if (!ok)

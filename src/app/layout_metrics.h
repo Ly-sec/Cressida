@@ -1798,6 +1798,12 @@ namespace app::layout {
       return {x, composerY - height - Style::spaceSm, width, height};
     }
   };
+  struct MemberBadge {
+    static constexpr float size = Style::baseGlyphSize;
+    static constexpr float gap = Style::spaceCompact;
+    static constexpr float advance = size + gap;
+    static constexpr float minimumNameWidth = Style::spaceSection;
+  };
   struct MessageAppBadge {
     static constexpr float height = Style::spaceLg + Style::spaceXxs;
     static constexpr float padding = Style::spaceXs;

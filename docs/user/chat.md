@@ -54,6 +54,12 @@ Timestamp syntax inside inline code or code blocks stays literal.
 Bot authors show an **APP** chip beside their name and role icon. The chip
 remains visible when role icons are turned off.
 
+In community servers, a green sprout beside an author's name marks their first
+week as a member when Cressida knows their join date. Hover over it to see **I'm
+new here, say hi!** The indicator can appear alongside a server tag and role
+icon, and disappears when the week ends. It does not assign a role or change
+permissions.
+
 ### Message menu
 
 Right-click a message for its actions. Reaction controls come first, followed by

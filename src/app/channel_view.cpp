@@ -1217,6 +1217,7 @@ namespace app {
                 && m_roleDirectory.colors(m_guildId, message.authorId, message.memberRoles)
             ? Style::spaceMd
             : 0;
+        const auto newcomer = newMemberExpiry(message);
         const auto fit = fitMessageHeader(
             headerWidth, appWidth, message.authorBot,
             m_preferences.showRoleIcons
@@ -1225,7 +1226,7 @@ namespace app {
             tag && !tag->tag.empty(),
             tag && !tag->tag.empty() ? renderer.measureText(tag->tag, Style::fontSizeMini, FontWeight::Medium).width
                                      : 0,
-            renderer.measureText(name, Style::fontSizeBody, FontWeight::SemiBold).width, nameInset
+            renderer.measureText(name, Style::fontSizeBody, FontWeight::SemiBold).width, nameInset, newcomer.has_value()
         );
         roleLabel(
             *content, cardTextX, nameY, fit.nameMax, name, Style::fontSizeBody, foreground, FontWeight::SemiBold,
@@ -1238,14 +1239,20 @@ namespace app {
                   raised
               )
             : 0;
-        const float roleUsed =
-            m_preferences.showRoleIcons && !m_dmMode && headerWidth - fit.nameWidth - tagUsed - fit.appSpace >= 22
+        const float memberUsed = fit.newMemberFits ? drawNewMemberBadge(
+                                                         *content, cardTextX + fit.nameWidth + tagUsed + Style::spaceXs,
+                                                         avatarCenter - layout::MemberBadge::size / 2, *newcomer
+                                                     )
+                                                   : 0;
+        const float roleUsed = m_preferences.showRoleIcons
+                && !m_dmMode
+                && headerWidth - fit.nameWidth - tagUsed - memberUsed - fit.appSpace >= 22
             ? drawRoleIcon(
-                  *content, cardTextX + fit.nameWidth + tagUsed + 4, avatarCenter - 8, m_guildId, message.authorId,
-                  message.memberRoles
+                  *content, cardTextX + fit.nameWidth + tagUsed + memberUsed + Style::spaceXs, avatarCenter - 8,
+                  m_guildId, message.authorId, message.memberRoles
               )
             : 0;
-        float cursor = cardTextX + fit.nameWidth + tagUsed + roleUsed + Style::spaceDense;
+        float cursor = cardTextX + fit.nameWidth + tagUsed + memberUsed + roleUsed + Style::spaceDense;
         if (message.authorBot) {
           const float badgeY = avatarCenter - AppBadge::height / 2;
           rectangle(*content, cursor, badgeY, appWidth, AppBadge::height, accent, AppBadge::radius);

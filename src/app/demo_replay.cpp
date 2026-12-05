@@ -812,6 +812,11 @@ namespace app {
       demoThreadStep();
     if (m_demo && m_demoOverlay == "guild-tag-cycle")
       demoGuildTagStep();
+    if (m_demo && m_demoOverlay.starts_with("new-member-cycle")) {
+      if (m_demoInteractionStep < newMemberReplayFrames)
+        demoNewMemberStep();
+      m_window.invalidate();
+    }
     if (m_demo && m_demoOverlay == "emoji-fit") {
       int images = 0;
       auto inspect = [&](auto&& self, const Node& node) -> void {
@@ -1050,6 +1055,7 @@ namespace app {
             : m_demo && view && std::string_view(view).starts_with("window-controls-cycle") ? windowControlsReplayFrames
             : m_demo && view && std::string_view(view) == "tray-cycle"                      ? trayReplayFrames
             : m_demo && view && std::string_view(view).starts_with("expression-cycle")      ? expressionReplayFrames
+            : m_demo && view && std::string_view(view).starts_with("new-member-cycle")      ? newMemberReplayFrameLimit
             : m_demo && view && std::string_view(view) == "sticker-cycle"                   ? 8
             : m_demo && view && std::string_view(view) == "dm-compose-cycle"                ? 16
             : m_demo && view && std::string_view(view).starts_with("dm-home-cycle")         ? dmHomeReplayFrames
@@ -1124,6 +1130,8 @@ namespace app {
   }
 
   void ClientApplication::demoVerifyCompletion() const {
+    if (m_demoOverlay.starts_with("new-member-cycle") && m_demoInteractionStep != newMemberReplayFrames)
+      throw std::runtime_error("New-member badge replay did not finish");
     if (m_demoOverlay.starts_with("updates-cycle") && m_demoInteractionStep != updatesReplayFrames)
       throw std::runtime_error("Updates replay did not finish");
     if (m_demoOverlay.starts_with("sound-cycle") && m_demoInteractionStep != soundReplayFrames)

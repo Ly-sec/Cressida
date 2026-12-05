@@ -601,6 +601,13 @@ namespace api {
       patch.authorTag.emplace(parseGuildTag(value["author"]));
     if (value.contains("member"))
       patch.memberRoles = parseMemberRoles(value["member"]);
+    if (const auto member = value.find("member"); member != value.end() && member->is_object())
+      if (const auto joined = member->find("joined_at"); joined != member->end()) {
+        if (joined->is_null())
+          patch.memberJoinedAt = "";
+        else if (joined->is_string() && joined->get_ref<const std::string&>().size() <= maximumMemberJoinBytes)
+          patch.memberJoinedAt = joined->get<std::string>();
+      }
     if (value.contains("message_reference")) {
       patch.reply.emplace();
       patch.forwarded.emplace();
@@ -802,6 +809,8 @@ namespace api {
       message.authorTag = *authorTag;
     if (memberRoles)
       message.memberRoles = *memberRoles;
+    if (memberJoinedAt)
+      message.memberJoinedAt = *memberJoinedAt;
     if (reply) {
       if (*reply
           && !(*reply)->available

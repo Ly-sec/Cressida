@@ -1564,6 +1564,7 @@ namespace api {
           || !users.mutedChannels.empty()
           || !users.notifications.empty()
           || !users.guildAvatars.empty()
+          || !users.guildJoinedAt.empty()
           || !users.guildNotifications.empty()) {
         Event event{.operation = Operation::UserState, .session = session};
         event.users = std::move(users);

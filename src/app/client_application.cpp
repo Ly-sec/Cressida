@@ -2712,6 +2712,7 @@ namespace app {
                         && m_roleDirectory.colors(m_guildId, message.authorId, message.memberRoles)
                     ? Style::spaceMd
                     : 0;
+                const auto newcomer = newMemberExpiry(message);
                 const auto fit = fitMessageHeader(
                     headerWidth, appWidth, message.authorBot,
                     m_preferences.showRoleIcons
@@ -2721,7 +2722,8 @@ namespace app {
                     m_preferences.showGuildTags && authorTag
                         ? renderer.measureText(authorTag->tag, Style::fontSizeMini, FontWeight::Medium).width
                         : 0,
-                    renderer.measureText(author, Style::fontSizeBody, FontWeight::SemiBold).width, nameInset
+                    renderer.measureText(author, Style::fontSizeBody, FontWeight::SemiBold).width, nameInset,
+                    newcomer.has_value()
                 );
                 float groupBottom = originalY + heights[i];
                 for (std::size_t next = i + 1; next < timeline.size() && continuations[next]; ++next)
@@ -2752,12 +2754,19 @@ namespace app {
                           authorTag, true, panel
                       )
                     : 0;
+                const float memberUsed = fit.newMemberFits
+                    ? drawNewMemberBadge(
+                          *messageContent, layout::Chat::authorGutter + fit.nameWidth + tagUsed + Style::spaceXs, y,
+                          *newcomer
+                      )
+                    : 0;
                 const float roleUsed = m_preferences.showRoleIcons
                         && !m_dmMode
-                        && headerWidth - fit.nameWidth - tagUsed - fit.appSpace >= 22
+                        && headerWidth - fit.nameWidth - tagUsed - memberUsed - fit.appSpace >= 22
                     ? drawRoleIcon(
-                          *messageContent, 50 + fit.nameWidth + tagUsed + 4, y, m_guildId, message.authorId,
-                          message.memberRoles
+                          *messageContent,
+                          layout::Chat::authorGutter + fit.nameWidth + tagUsed + memberUsed + Style::spaceXs, y,
+                          m_guildId, message.authorId, message.memberRoles
                       )
                     : 0;
                 if (!message.authorId.empty()) {
@@ -2780,7 +2789,8 @@ namespace app {
                       {left + 74, avatarY, nameWidth, std::min(18.0F, avatarH), Action::UserProfile, message.authorId}
                   );
                 }
-                float timestampX = layout::Chat::authorGutter + fit.nameWidth + tagUsed + roleUsed + Style::spaceDense;
+                float timestampX =
+                    layout::Chat::authorGutter + fit.nameWidth + tagUsed + memberUsed + roleUsed + Style::spaceDense;
                 if (message.authorBot) {
                   const float badgeY = y + (layout::Chat::headerHeight - AppBadge::height) / 2;
                   rectangle(*messageContent, timestampX, badgeY, appWidth, AppBadge::height, accent, AppBadge::radius);
@@ -4949,6 +4959,8 @@ namespace app {
         clearGifs();
         clearInteractions();
         m_userDirectory = {};
+        m_newMemberTimer.stop();
+        m_newMemberDeadline.reset();
         m_roleDirectory = {};
         m_messageLog.reset();
         m_roleMotion.clear();
@@ -5172,6 +5184,10 @@ namespace app {
         auto users = event.users;
         rpcProtectPublishedActivity(users);
         m_userDirectory.apply(users);
+        if (users.reset) {
+          m_newMemberTimer.stop();
+          m_newMemberDeadline.reset();
+        }
         revokeUnavailableOutgoing();
         if (!m_dmMode)
           if (const auto hidden = m_userDirectory.guildPreferences(m_guildId).hideMutedChannels)
@@ -6560,6 +6576,8 @@ namespace app {
       m_dmFriendRequest = m_dmPreviewRequest = 0;
       m_privateChannels.clear();
       m_userDirectory = {};
+      m_newMemberTimer.stop();
+      m_newMemberDeadline.reset();
       m_roleDirectory = {};
       m_messageLog.reset();
       m_roleMotion.clear();

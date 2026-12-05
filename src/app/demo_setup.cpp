@@ -189,6 +189,13 @@ namespace app {
             m_window.setUiScale(1.5F);
             m_focusedInput = "channel-search-panel";
           }
+        } else if (view.starts_with("new-member-cycle")) {
+          m_demoOverlay = view;
+          if (view.ends_with("light"))
+            m_preferences.theme = "light";
+          if (view.ends_with("narrow"))
+            m_window.setUiScale(1.5F);
+          prepareNewMemberDemo();
         } else if (view.starts_with("expression-cycle")) {
           m_demoOverlay = view;
           if (view.ends_with("light"))

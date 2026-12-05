@@ -132,24 +132,29 @@ namespace app {
   // Width budget for a message header row, shared by chat and search cards.
   struct MessageHeaderFit {
     float appSpace, nameMax, nameWidth, tagMax;
-    bool tagFits;
+    bool tagFits, newMemberFits;
   };
   inline MessageHeaderFit fitMessageHeader(
       float headerWidth, float appBadgeWidth, bool bot, bool roleIcon, bool guildTag, float tagTextWidth,
-      float nameTextWidth, float nameInset
+      float nameTextWidth, float nameInset, bool newMember = false
   ) {
     const float appSpace = bot ? appBadgeWidth + layout::MessageAppBadge::gap : 0;
     const float roleSpace = roleIcon ? 22 : 0;
+    const bool newMemberFits = newMember
+        && headerWidth >= roleSpace + appSpace + layout::MemberBadge::advance + layout::MemberBadge::minimumNameWidth;
+    const float memberSpace = newMemberFits ? layout::MemberBadge::advance : 0;
     const float tagSpace = guildTag ? std::min(104.0F, std::ceil(tagTextWidth) + 32) + 6 : 0;
-    const bool tagFits = headerWidth >= tagSpace + roleSpace + appSpace + 38;
-    const float nameMax = std::max(24.0F, headerWidth - (tagFits ? tagSpace : 0) - roleSpace - appSpace - 6);
+    const bool tagFits = headerWidth >= tagSpace + roleSpace + memberSpace + appSpace + 38;
+    const float nameMax =
+        std::max(24.0F, headerWidth - (tagFits ? tagSpace : 0) - roleSpace - memberSpace - appSpace - 6);
     const float nameWidth = std::min(nameMax, nameTextWidth + 4 + nameInset);
     return {
         .appSpace = appSpace,
         .nameMax = nameMax,
         .nameWidth = nameWidth,
-        .tagMax = headerWidth - nameWidth - roleSpace - appSpace - 4,
-        .tagFits = tagFits
+        .tagMax = headerWidth - nameWidth - roleSpace - memberSpace - appSpace - 4,
+        .tagFits = tagFits,
+        .newMemberFits = newMemberFits
     };
   }
   MessageLayout layoutRichMessage(

@@ -64,6 +64,7 @@ namespace api {
     std::optional<std::string> rulesChannelId;
     std::optional<int> premiumTier;
   };
+  inline constexpr std::size_t maximumMemberJoinBytes = 64;
 
   enum class GuildBadge { None, Community, Partnered, Verified };
   GuildBadge guildBadge(const Guild& guild);
@@ -303,6 +304,7 @@ namespace api {
     bool authorBot = false;
     std::optional<Poll> poll;
     bool hasCall = false, hasActivity = false;
+    std::optional<std::string> memberJoinedAt;
   };
 
   struct MessagePatch {
@@ -331,6 +333,7 @@ namespace api {
     std::optional<std::optional<Poll>> poll;
     std::vector<PollVote> pollVotes;
     std::optional<bool> hasCall, hasActivity;
+    std::optional<std::string> memberJoinedAt;
     void apply(Message& message) const;
   };
   MessagePatch parseMessagePatch(const nlohmann::json& value);

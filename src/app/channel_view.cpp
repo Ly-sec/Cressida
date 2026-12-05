@@ -316,6 +316,34 @@ namespace app {
       pending.guild = m_guildId;
       pending.revoked = std::make_shared<std::atomic_bool>(false);
       m_pendingSends["permission-revocation"] = std::move(pending);
+      PendingSend document;
+      document.preview.channelId = m_channelId;
+      document.guild = m_guildId;
+      document.revoked = std::make_shared<std::atomic_bool>(false);
+      document.images.push_back({{"report.pdf", "application/pdf", {'%', 'P', 'D', 'F'}}, {}, "file"});
+      m_pendingSends["permission-file"] = std::move(document);
+      PendingSend longText;
+      longText.preview.channelId = m_channelId;
+      longText.guild = m_guildId;
+      longText.revoked = std::make_shared<std::atomic_bool>(false);
+      longText.textFile = api::Upload{"message.txt", "text/plain", {'x'}};
+      m_pendingSends["permission-text"] = std::move(longText);
+      revokeUnavailableOutgoing();
+      require(
+          !m_pendingSends.at("permission-revocation").revoked->load()
+              && m_pendingSends.at("permission-file").revoked->load()
+              && m_pendingSends.at("permission-text").revoked->load(),
+          "Losing Attach Files revokes documents and generated text while ordinary text remains writable"
+      );
+      roles(api::viewChannel | api::sendMessages | api::permission::attachFiles);
+      pickComposerFiles(false);
+      require(m_composerFileRequest != 0, "A known attachment grant can begin a chooser or drop selection");
+      roles(api::viewChannel | api::sendMessages);
+      revokeUnavailableOutgoing();
+      require(
+          !m_composerFileRequest && access() == api::MessageWriteAccess::Allowed,
+          "Attachment permission loss cancels unfinished file reads without disabling ordinary text"
+      );
       PendingSend direct;
       direct.revoked = std::make_shared<std::atomic_bool>(false);
       m_pendingSends["unrelated-direct"] = std::move(direct);

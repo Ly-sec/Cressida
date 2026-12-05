@@ -996,8 +996,8 @@ namespace api {
                 || !stickers.empty()
                 || poll))
         || (poll && (!pollDraftError(*poll).empty() || !uploads.empty() || !stickers.empty()))
-        || content.size() > 8000
-        || utf8Length(content) > 2000
+        || content.size() > maximumMessageBytes
+        || utf8Length(content) > premiumMessageCharacterLimit
         || !validUploads(uploads)
         || (voice && (!content.empty() || reply || !stickers.empty() || poll))
         || (reply && (!validSnowflake(reply->message) || reply->channel != id)))

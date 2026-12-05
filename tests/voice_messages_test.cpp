@@ -74,7 +74,7 @@ int main() {
     require(validUploads({upload}), "Typed Ogg voice uploads are supported");
     auto untyped = upload;
     untyped.voice.reset();
-    require(!validUploads({untyped}), "Ordinary audio file uploads stay unavailable");
+    require(validUploads({untyped}) && !untyped.voice, "Ordinary audio files carry no recorded-message metadata");
     require(!validUploads({upload, upload}), "Voice messages require exactly one attachment");
     auto bounded = upload;
     bounded.bytes.resize(maxUploadBytes);

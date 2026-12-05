@@ -223,6 +223,10 @@ namespace api {
     std::optional<VoiceMessageMetadata> voice;
   };
   constexpr std::size_t maxUploadBytes = 20 * 1024 * 1024;
+  inline constexpr std::size_t maximumUploads = 10;
+  inline constexpr std::size_t maximumUploadFilenameBytes = 255, maximumUploadMimeBytes = 128;
+  inline constexpr std::size_t messageCharacterLimit = 2000, premiumMessageCharacterLimit = 4000;
+  inline constexpr std::size_t maximumMessageBytes = premiumMessageCharacterLimit * 4;
   bool validUploads(const std::vector<Upload>& uploads);
   // Fixed Discord CDN/proxy and public GIF provider origins, without credentials.
   std::string mediaUrl(std::string_view value);

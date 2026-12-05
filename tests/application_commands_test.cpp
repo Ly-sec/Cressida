@@ -271,7 +271,7 @@ int main() {
     );
     const std::vector<Upload> files{{"notes.txt", "text/plain", {'h', 'i'}}};
     require(validCommandUploads(files), "Command attachments can use content-detected file types");
-    require(!validUploads(files), "Ordinary message attachment behavior remains separate");
+    require(validUploads(files), "Ordinary message attachments also accept content-detected file types");
     auto attachmentCommand = command;
     attachmentCommand.options = {
         {.type = CommandOptionType::Attachment, .name = "file", .label = "file", .required = true}

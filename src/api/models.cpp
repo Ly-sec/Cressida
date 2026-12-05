@@ -484,22 +484,39 @@ namespace api {
   }
 
   bool validUploads(const std::vector<Upload>& uploads) {
-    if (uploads.size() > 10)
+    if (uploads.size() > maximumUploads)
       return false;
     std::size_t total = 0;
     for (const auto& upload : uploads) {
       if (upload.bytes.empty()
           || upload.bytes.size() > maxUploadBytes - total
           || upload.filename.empty()
-          || upload.filename.size() > 255
+          || upload.filename.size() > maximumUploadFilenameBytes
+          || upload.mime.empty()
+          || upload.mime.size() > maximumUploadMimeBytes
+          || upload.mime.find('/') == std::string::npos
+          || upload.mime.starts_with('/')
+          || upload.mime.ends_with('/')
+          || std::ranges::count(upload.mime, '/') != 1
+          || std::ranges::any_of(
+              upload.mime,
+              [](unsigned char ch) {
+                return !(
+                    (ch >= 'a' && ch <= 'z')
+                    || (ch >= 'A' && ch <= 'Z')
+                    || (ch >= '0' && ch <= '9')
+                    || std::string_view("!#$%&'*+-.^_`|~/").contains(static_cast<char>(ch))
+                );
+              }
+          )
           || (upload.filename.find_first_of("/\\\r\n") != std::string::npos
               || std::ranges::any_of(upload.filename, [](unsigned char c) { return c < 32 || c == 127; }))
-          || (upload.voice ? uploads.size() != 1
-                      || upload.mime != "audio/ogg"
-                      || !validVoiceMessageMetadata(*upload.voice)
-                      || upload.bytes.size() < 4
-                      || std::string_view(reinterpret_cast<const char*>(upload.bytes.data()), 4) != "OggS"
-                           : upload.mime != "image/png" && upload.mime != "image/jpeg" && upload.mime != "image/webp"))
+          || (upload.voice
+              && (uploads.size() != 1
+                  || upload.mime != "audio/ogg"
+                  || !validVoiceMessageMetadata(*upload.voice)
+                  || upload.bytes.size() < 4
+                  || std::string_view(reinterpret_cast<const char*>(upload.bytes.data()), 4) != "OggS")))
         return false;
       total += upload.bytes.size();
     }

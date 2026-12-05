@@ -92,6 +92,10 @@ namespace app {
     m_contextChannel = m_channelId;
     m_contextQuickIndex = -1;
     m_contextEntries = {
+        {.id = static_cast<int>(Action::UploadFiles),
+         .label = "Upload Files",
+         .enabled = canChooseFiles(),
+         .icon = "paperclip"},
         {.id = static_cast<int>(Action::PasteClipboard),
          .label = "Paste from Clipboard",
          .enabled = !m_demo,

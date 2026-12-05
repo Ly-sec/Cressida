@@ -92,6 +92,9 @@ namespace app {
     std::function<void(bool)> focusChanged;
     std::function<void()> closeRequested;
     std::function<void(std::string, std::string)> pasted;
+    std::function<bool(float, float)> acceptsFiles;
+    std::function<std::uint64_t()> beginFileDrop;
+    std::function<void(std::uint64_t, std::string, std::string)> filesDropped;
 
   private:
     struct Impl;

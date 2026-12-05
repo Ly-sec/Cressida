@@ -144,6 +144,50 @@ namespace app {
         demoFrame(drawStarted);
     };
     m_controlInput.setCursorShapeCallback([this](std::uint32_t, std::uint32_t shape) { m_controlCursor = shape; });
+    m_window.acceptsFiles = [this](float x, float y) {
+      y += layout::Window::titlebarHeight - m_window.titlebarHeight();
+      return canChooseFiles()
+          && !startupCovered()
+          && !forumView()
+          && !m_contextOpen
+          && !m_emojiMenu
+          && !m_gifMenu
+          && m_viewImage.empty()
+          && !m_videoExpanded
+          && !(m_dmMode && !m_dmPage.empty())
+          && m_fileDropBounds.contains(x, y);
+    };
+    m_window.beginFileDrop = [this] {
+      pickComposerFiles(false);
+      return m_composerFileRequest;
+    };
+    m_window.filesDropped = [this](std::uint64_t request, std::string uris, std::string error) {
+      if (!request || request != m_composerFileRequest)
+        return;
+      if (!error.empty()) {
+        PickedFile result{.request = request, .error = std::move(error)};
+        composerFilesResult(result);
+        return;
+      }
+      if (!canChooseFiles()
+          || m_composerFileSession != m_session
+          || m_composerFileChannel != m_channelId
+          || m_composerFileGuild != (m_dmMode ? "" : m_guildId)) {
+        m_composerFileRequest = 0;
+        return;
+      }
+      std::size_t bytes = 0;
+      for (const auto& attachment : m_attachments[m_channelId])
+        bytes += attachment.upload.bytes.size();
+      if (m_attachments[m_channelId].size() >= api::maximumUploads || bytes >= api::maxUploadBytes) {
+        PickedFile result{.request = request, .error = "Remove an attachment before adding more files."};
+        composerFilesResult(result);
+        return;
+      }
+      m_filePicker.receiveFiles(
+          request, std::move(uris), api::maximumUploads - m_attachments[m_channelId].size(), api::maxUploadBytes - bytes
+      );
+    };
     m_window.motion = [this](float x, float y) {
       m_pointerX = x;
       y += layout::Window::titlebarHeight - m_window.titlebarHeight();
@@ -1884,6 +1928,11 @@ namespace app {
       auto stage = layout::Sharing::stage(chatLeft(), w, h);
       const float left = voiceStage ? stage.chat.x : chatLeft();
       const float bodyWidth = voiceStage ? stage.chat.width : w - left - memberWidth - panelWidth;
+      const auto fileDropTop = std::max(
+          layout::Window::titlebarHeight + layout::ChannelHeader::height,
+          voiceStage ? stage.chat.y : layout::Window::titlebarHeight
+      );
+      m_fileDropBounds = {left, fileDropTop, bodyWidth, std::max(0.0F, h - fileDropTop)};
       if (m_messageEdit
           && (m_messageEdit->channel != m_channelId
               || std::ranges::find(m_messages, m_messageEdit->message, &api::Message::id) == m_messages.end()))
@@ -3523,21 +3572,44 @@ namespace app {
           previews->setClipChildren(true);
           float previewX = -m_attachmentScroll;
           for (const auto& attachment : m_attachments[m_channelId]) {
-            auto preview = std::make_unique<ImageNode>();
-            preview->setPosition(previewX, layout::DraftAttachment::topInset);
-            preview->setSize(layout::DraftAttachment::size, layout::DraftAttachment::size);
-            preview->setTextureId(attachment.texture.id);
-            preview->setTextureSize(attachment.texture.width, attachment.texture.height);
-            preview->setFitMode(ImageFitMode::Contain);
-            previews->addChild(std::move(preview));
+            if (!attachment.texture.valid()) {
+              using A = layout::DraftAttachment;
+              rectangle(*previews, previewX, A::topInset, A::size, A::size, raised, Style::radiusMd);
+              glyph(
+                  *previews, previewX + (A::size - A::fileGlyphSize) / 2, A::fileGlyphTop, A::fileGlyphSize, "file",
+                  muted
+              );
+              label(
+                  *previews, previewX + A::fileInset, A::filenameTop, A::size - A::fileInset * 2,
+                  attachment.upload.filename, Style::fontSizeDescription, foreground
+              );
+            } else {
+              auto preview = std::make_unique<ImageNode>();
+              preview->setPosition(previewX, layout::DraftAttachment::topInset);
+              preview->setSize(layout::DraftAttachment::size, layout::DraftAttachment::size);
+              preview->setTextureId(attachment.texture.id);
+              preview->setTextureSize(attachment.texture.width, attachment.texture.height);
+              preview->setFitMode(ImageFitMode::Contain);
+              previews->addChild(std::move(preview));
+            }
             const float hitLeft = std::max(m_attachmentX, m_attachmentX + previewX);
             const float hitRight =
                 std::min(m_attachmentX + m_attachmentWidth, m_attachmentX + previewX + layout::DraftAttachment::size);
-            if (hitRight > hitLeft)
+            if (hitRight > hitLeft && attachment.texture.valid())
               m_hits.push_back(
                   {hitLeft, m_attachmentY + layout::DraftAttachment::topInset, hitRight - hitLeft,
                    layout::DraftAttachment::size, Action::ViewAttachment, attachment.key}
               );
+            if (hitRight > hitLeft
+                && hovered(
+                    hitLeft, m_attachmentY + layout::DraftAttachment::topInset, hitRight - hitLeft,
+                    layout::DraftAttachment::size
+                )) {
+              m_tooltip =
+                  attachment.upload.filename + " (" + std::to_string(attachment.upload.bytes.size()) + " bytes)";
+              m_tooltipX = (hitLeft + hitRight) / 2;
+              m_tooltipY = m_attachmentY;
+            }
             iconButton(
                 *previews,
                 {previewX + layout::DraftAttachment::removeLeft, 0, layout::DraftAttachment::removeSize,
@@ -3612,12 +3684,16 @@ namespace app {
               composerAction(Action::RecordVoiceMessage, "microphone", "Record voice message");
           }
         }
-        if (!m_status.empty())
+        const auto composerStatus =
+            m_status.empty() && api::utf8Length(draft) > api::messageTextLimit(m_account.premiumType.value_or(0))
+            ? std::string("This message will be sent as message.txt.")
+            : m_status;
+        if (!composerStatus.empty())
           label(
               root, left + Style::spaceWide,
               voiceStage ? stage.chat.y + Style::controlHeightSm
                          : layout::Window::titlebarHeight + layout::ChannelHeader::height,
-              bodyWidth - Style::spaceGroup - Style::spaceSm, m_status, Style::fontSizeMini, muted
+              bodyWidth - Style::spaceGroup - Style::spaceSm, composerStatus, Style::fontSizeMini, muted
           );
         if (memberWidth > 0 && dmRecipient()) {
           drawDmProfile(
@@ -4259,6 +4335,7 @@ namespace app {
     m_client.subscribe(m_guildId, m_channelId, m_memberPage, identity);
   }
   void ClientApplication::selectGuild(const std::string& id) {
+    cancelComposerFiles();
     m_forumPreviewReads.clear();
     if (m_dmMode || m_guildId != id || m_channels.empty())
       clearTyping();
@@ -4396,6 +4473,8 @@ namespace app {
   }
 
   void ClientApplication::selectChannel(std::string id) {
+    if (id != m_channelId)
+      cancelComposerFiles();
     if (id != m_channelId)
       m_pendingWaveChannel.clear();
     if (id != m_channelId)
@@ -4688,6 +4767,7 @@ namespace app {
         m_account.premiumType.value_or(0), m_preferences.emojiImageLinks
     );
     std::vector<std::string> stickerIds;
+    std::string stickerFallbackContent;
     for (const auto& selected : m_draftStickers[m_channelId]) {
       auto sticker = selected;
       for (const auto& [_, values] : m_stickers)
@@ -4707,10 +4787,28 @@ namespace app {
       else {
         if (!content.empty())
           content += '\n';
-        content += api::stickerImageLink(sticker);
+        const auto link = api::stickerImageLink(sticker);
+        content += link;
+        if (!stickerFallbackContent.empty())
+          stickerFallbackContent += '\n';
+        stickerFallbackContent += link;
       }
     }
-    queueOutgoing(std::move(content), std::move(uploads), std::move(stickerIds), m_draftStickers[m_channelId]);
+    auto textFile = api::longMessageUpload(draft, m_account.premiumType.value_or(0));
+    if (textFile) {
+      uploads.push_back(std::move(*textFile));
+      content = std::move(stickerFallbackContent);
+    } else {
+      textFile = api::longMessageUpload(content, m_account.premiumType.value_or(0));
+      if (textFile) {
+        uploads.push_back(std::move(*textFile));
+        content.clear();
+      }
+    }
+    queueOutgoing(
+        std::move(content), std::move(uploads), std::move(stickerIds), m_draftStickers[m_channelId], true, {}, {},
+        textFile.has_value()
+    );
     m_window.invalidate();
   }
 
@@ -4958,6 +5056,7 @@ namespace app {
         m_scrolling.stopAll();
         clearGifs();
         clearInteractions();
+        cancelComposerFiles();
         m_userDirectory = {};
         m_newMemberTimer.stop();
         m_newMemberDeadline.reset();
@@ -5635,7 +5734,7 @@ namespace app {
     auto& field = m_connected ? m_drafts[m_channelId] : m_token;
     m_edit.clamp(field);
     if (field.size() - (std::max(m_edit.caret, m_edit.anchor) - std::min(m_edit.caret, m_edit.anchor)) + clean.size()
-        > (m_connected ? 8000U : 4096U))
+        > (m_connected ? maximumMessageDraftBytes : 4096U))
       return;
     m_edit.replace(field, clean);
     m_selectAll = false;
@@ -6521,6 +6620,9 @@ namespace app {
     case Action::ViewAttachment:
       openDraftAttachment(hit.id);
       break;
+    case Action::UploadFiles:
+      pickComposerFiles();
+      break;
     case Action::RemoveAttachment:
       std::erase_if(m_attachments[m_channelId], [&](auto& image) {
         if (image.key != hit.id)
@@ -6575,6 +6677,7 @@ namespace app {
       m_dmPreviewId.clear();
       m_dmFriendRequest = m_dmPreviewRequest = 0;
       m_privateChannels.clear();
+      cancelComposerFiles();
       m_userDirectory = {};
       m_newMemberTimer.stop();
       m_newMemberDeadline.reset();

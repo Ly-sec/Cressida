@@ -41,6 +41,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(b"ok")
                 return
+            if payload.get("nonce") == "123456791":
+                assert set(parts) == {"payload_json", "files[0]", "files[1]", "files[2]", "files[3]"}
+                assert payload["content"] == "" and "flags" not in payload
+                assert payload["message_reference"]["message_id"] == "20"
+                expected = [
+                    ("report.pdf", "application/pdf", b"%PDF\x00\xff"),
+                    ("archive.bin", "application/octet-stream", b"\x00\xff\r\n"),
+                    ("audio.ogg", "audio/ogg", b"OggS\x00"),
+                    ("message.txt", "text/plain", ("a" * 2001 + "\n🌿").encode()),
+                ]
+                for index, (name, mime, data) in enumerate(expected):
+                    assert payload["attachments"][index] == {"id": index, "filename": name}
+                    part = parts[f"files[{index}]"]
+                    assert part.get_filename() == name and part.get_content_type() == mime
+                    assert part.get_payload(decode=True) == data
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"ok")
+                return
             assert set(parts) == {"payload_json", "files[0]", "files[1]"}
             assert payload["content"] == "first\nsecond 🌿 <@7> <@&8> @everyone @here"
             assert payload["message_reference"] == {"message_id": "20", "channel_id": "10", "fail_if_not_exists": True}

@@ -18,6 +18,7 @@
 #include "text-input-unstable-v3-client-protocol.h"
 #include "ui/style.h"
 #include "viewporter-client-protocol.h"
+#include "wayland/file_drop.h"
 #include "wayland/text_input_service.h"
 #include "xdg-activation-v1-client-protocol.h"
 #include "xdg-decoration-client-protocol.h"
@@ -109,10 +110,14 @@ namespace app {
     wl_data_device* dataDevice = nullptr;
     struct Offer {
       wl_data_offer* handle;
+      Impl* owner;
       std::string mime, imageMime;
+      bool uris = false, claimed = false;
+      std::uint32_t action = 0;
     };
     std::vector<std::unique_ptr<Offer>> offers;
     Offer* selection = nullptr;
+    wayland::FileDrop fileDrop;
     xkb_context* xkb = nullptr;
     xkb_keymap* keymap = nullptr;
     xkb_state* state = nullptr;
@@ -162,6 +167,13 @@ namespace app {
     RenderTarget target;
 
     explicit Impl(Window& window) : owner(window) {
+      fileDrop.accepts = [this](float x, float y) { return owner.acceptsFiles && owner.acceptsFiles(x, y); };
+      fileDrop.begin = [this] { return owner.beginFileDrop ? owner.beginFileDrop() : 0; };
+      fileDrop.received = [this](std::uint64_t request, std::string bytes, std::string error) {
+        if (owner.filesDropped)
+          owner.filesDropped(request, std::move(bytes), std::move(error));
+        retireOffers();
+      };
       const auto* trace = std::getenv("CRESSIDA_TRACE_SCROLL");
       traceScroll = trace && std::strcmp(trace, "1") == 0;
       textInput.setStateChanged([this] {
@@ -178,6 +190,7 @@ namespace app {
       });
     }
     ~Impl() {
+      fileDrop.cancel();
       exportTimer.stop();
       if (exported)
         zxdg_exported_v2_destroy(exported);
@@ -485,6 +498,14 @@ namespace app {
 
     static const wl_pointer_listener pointerListener;
 
+    void retireOffers() {
+      std::erase_if(offers, [&](const auto& offer) {
+        if (!offer->claimed || offer.get() == selection || fileDrop.owns(offer->handle))
+          return false;
+        wl_data_offer_destroy(offer->handle);
+        return true;
+      });
+    }
     void bindDataDevice() {
       if (!dataManager || !seat || dataDevice)
         return;
@@ -493,11 +514,13 @@ namespace app {
           .data_offer =
               [](void* data, wl_data_device*, wl_data_offer* handle) {
                 auto& self = *static_cast<Impl*>(data);
-                auto offer = std::make_unique<Offer>(Offer{handle, {}});
+                auto offer = std::make_unique<Offer>(Offer{.handle = handle, .owner = &self});
                 static const wl_data_offer_listener offerListener{
                     .offer =
                         [](void* data, wl_data_offer*, const char* mime) {
                           auto& item = *static_cast<Offer*>(data);
+                          if (std::strcmp(mime, "text/uri-list") == 0)
+                            item.uris = true;
                           if (std::strcmp(mime, "text/plain;charset=utf-8") == 0
                               || (item.mime.empty() && std::strcmp(mime, "text/plain") == 0))
                             item.mime = mime;
@@ -507,29 +530,59 @@ namespace app {
                             item.imageMime = mime;
                         },
                     .source_actions = [](void*, wl_data_offer*, std::uint32_t) {},
-                    .action = [](void*, wl_data_offer*, std::uint32_t) {},
+                    .action =
+                        [](void* data, wl_data_offer* handle, std::uint32_t action) {
+                          auto& item = *static_cast<Offer*>(data);
+                          item.action = action;
+                          item.owner->fileDrop.action(handle, action);
+                        },
                 };
                 wl_data_offer_add_listener(handle, &offerListener, offer.get());
                 self.offers.push_back(std::move(offer));
               },
-          .enter = [](void*, wl_data_device*, std::uint32_t, wl_surface*, wl_fixed_t, wl_fixed_t, wl_data_offer*) {},
-          .leave = [](void*, wl_data_device*) {},
-          .motion = [](void*, wl_data_device*, std::uint32_t, wl_fixed_t, wl_fixed_t) {},
-          .drop = [](void*, wl_data_device*) {},
+          .enter =
+              [](void* data, wl_data_device*, std::uint32_t serial, wl_surface* surface, wl_fixed_t x, wl_fixed_t y,
+                 wl_data_offer* handle) {
+                auto& self = *static_cast<Impl*>(data);
+                for (auto& offer : self.offers)
+                  if (offer->handle == handle) {
+                    offer->claimed = true;
+                    self.fileDrop.enter(
+                        handle, surface == self.surface && offer->uris, serial, wl_fixed_to_double(x) / self.uiScale,
+                        wl_fixed_to_double(y) / self.uiScale
+                    );
+                    self.fileDrop.action(handle, offer->action);
+                    break;
+                  }
+                self.retireOffers();
+              },
+          .leave =
+              [](void* data, wl_data_device*) {
+                auto& self = *static_cast<Impl*>(data);
+                self.fileDrop.leave();
+                self.retireOffers();
+              },
+          .motion =
+              [](void* data, wl_data_device*, std::uint32_t, wl_fixed_t x, wl_fixed_t y) {
+                auto& self = *static_cast<Impl*>(data);
+                self.fileDrop.motion(wl_fixed_to_double(x) / self.uiScale, wl_fixed_to_double(y) / self.uiScale);
+              },
+          .drop =
+              [](void* data, wl_data_device*) {
+                auto& self = *static_cast<Impl*>(data);
+                self.fileDrop.drop();
+                self.retireOffers();
+              },
           .selection =
               [](void* data, wl_data_device*, wl_data_offer* handle) {
                 auto& self = *static_cast<Impl*>(data);
                 self.selection = nullptr;
                 for (auto& offer : self.offers)
-                  if (offer->handle == handle)
+                  if (offer->handle == handle) {
                     self.selection = offer.get();
-                // Offers are valid through the selection callback; retire replaced offers here.
-                std::erase_if(self.offers, [&](const auto& offer) {
-                  if (offer.get() == self.selection)
-                    return false;
-                  wl_data_offer_destroy(offer->handle);
-                  return true;
-                });
+                    offer->claimed = true;
+                  }
+                self.retireOffers();
               },
       };
       wl_data_device_add_listener(dataDevice, &listener, this);
@@ -897,6 +950,7 @@ namespace app {
                 self.textInputManagerName = 0;
               }
               if (name == self.seatName && self.seat) {
+                self.fileDrop.cancel();
                 self.keyboardBlur(self.surface);
                 self.textInput.cleanup();
                 if (self.dataDevice) {
@@ -983,6 +1037,7 @@ namespace app {
       if (wl_display_dispatch_pending(m->display) < 0)
         windowFailure("dispatch", "Wayland connection lost", wl_display_get_error(m->display));
       tick();
+      m->fileDrop.dispatch();
       if (m->pasteFd >= 0 && Clock::now() > m->pasteDeadline) {
         ::close(m->pasteFd);
         m->pasteFd = -1;
@@ -1033,6 +1088,8 @@ namespace app {
       };
       for (const auto& write : m->writes)
         descriptors.push_back({write.fd, POLLOUT, 0});
+      const auto dropIndex = descriptors.size();
+      descriptors.push_back({m->fileDrop.fd(), POLLIN, 0});
       const auto repeatTimeout = m->repeatKey && m->repeatRate > 0 && !m->textInput.hasPendingEdit()
           ? std::clamp<int>(
                 std::chrono::duration_cast<std::chrono::milliseconds>(m->repeatAt - Clock::now()).count(), 0, 500
@@ -1071,6 +1128,8 @@ namespace app {
         windowFailure("connection-closed", "Wayland connection closed", wl_display_get_error(m->display));
       if (descriptors[2].revents)
         m->readPaste();
+      if (descriptors[dropIndex].revents)
+        m->fileDrop.dispatch();
       for (std::size_t i = m->writes.size(); i > 0; --i) {
         auto& write = m->writes[i - 1];
         bool done = Clock::now() > write.deadline || (descriptors[i + 2].revents & (POLLHUP | POLLERR | POLLNVAL));
@@ -1297,6 +1356,8 @@ namespace app {
   bool Window::visible() const { return m->visible; }
   std::uint64_t Window::toplevelGeneration() const { return m->toplevelGeneration; }
   void Window::hide() {
+    m->fileDrop.cancel();
+    m->retireOffers();
     kLog.debug("hide requested visible={}", m->visible);
     if (!m->visible)
       return;

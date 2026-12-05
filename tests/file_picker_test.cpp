@@ -278,6 +278,51 @@ int main() {
         "Explicit command file selection accepts content-detected text without treating its image extension as type "
         "evidence"
     );
+    {
+      const auto list = "# dropped files\r\n" + uri(selected) + "\r\n" + uri(mislabeled) + "\r\n";
+      const auto uris = app::FilePicker::parseUriList(list, 2);
+      require(
+          uris == std::vector<std::string>{uri(selected), uri(mislabeled)},
+          "URI lists preserve escaped local filenames, CRLF boundaries and comments"
+      );
+      require(
+          app::FilePicker::parseUriList(list, 1).empty()
+              && app::FilePicker::parseUriList("https://example.test/file\r\n", 2).empty()
+              && app::FilePicker::parseUriList(std::string("file:///tmp/a\0b", 15), 2).empty(),
+          "Drop lists reject excess files, remote URLs and embedded NUL bytes"
+      );
+      const std::vector<std::string> allTypes{"*/*"};
+      auto batch =
+          app::FilePicker::readFiles(uris, allTypes, app::FilePicker::maximumFileBytes, png.size() + text.size() - 1);
+      require(
+          !batch.error.empty() && batch.files.empty(),
+          "Aggregate drop limits reject a whole batch without partial staging"
+      );
+      app::FilePicker dropped;
+      dropped.receiveFiles(17, list, 2, png.size() + text.size());
+      auto received = waitForResult(dropped);
+      require(
+          received.request == 17
+              && received.error.empty()
+              && received.files.size() == 2
+              && received.files[0].bytes == png
+              && received.files[1].bytes == std::vector<std::uint8_t>(text.begin(), text.end()),
+          "The real drop worker reads exact image and text bytes without opening a desktop portal"
+      );
+      dropped.receiveFiles(18, "file://remote.invalid/tmp/file\n", 2, 512);
+      received = waitForResult(dropped);
+      require(
+          received.request == 18 && !received.error.empty() && received.files.empty(),
+          "A remote file authority is rejected without fetching content"
+      );
+      auto* cancellation = g_cancellable_new();
+      g_cancellable_cancel(cancellation);
+      received = app::FilePicker::readSelection(uri(selected), allTypes, 512, cancellation);
+      g_object_unref(cancellation);
+      require(
+          received.cancelled && received.bytes.empty(), "Cancelled file reads never retain bytes for a later draft"
+      );
+    }
     const auto jpeg = directory.file("a-jpeg.png");
     const std::array<std::uint8_t, 20> jpegHeader{0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 'J', 'F', 'I', 'F',
                                                   0,    1,    1,    0,    0, 1,  0,   1,   0,   0};
@@ -295,11 +340,10 @@ int main() {
     require(!result.error.empty() && result.bytes.empty(), "Reject an empty selected file");
     const auto oversized = directory.file("oversized.png");
     write(oversized, png);
-    std::filesystem::resize_file(oversized, 10 * 1024 * 1024 + 1);
+    std::filesystem::resize_file(oversized, app::FilePicker::maximumFileBytes + 1);
     result = app::FilePicker::readSelection(uri(oversized), images, 20 * 1024 * 1024);
     require(
-        !result.error.empty() && result.bytes.empty(),
-        "The hard ten-MiB read ceiling overrides larger caller allowances"
+        !result.error.empty() && result.bytes.empty(), "The hard file-read ceiling overrides larger caller allowances"
     );
     result = app::FilePicker::readSelection(uri(directory.file("missing.png")), images, 512);
     require(

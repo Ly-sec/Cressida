@@ -30,6 +30,15 @@ composer. Your newer draft is kept until you clear it. Cressida does not retry
 automatically, since a delayed confirmation could mean the message already
 arrived. Pending messages are kept for the current session only.
 
+If the text exceeds your account's message limit, **Send** attaches the full
+draft as a UTF-8 `message.txt` file instead. The limit is 2,000 characters, or
+4,000 with full Nitro. A notice appears before sending. The generated file
+counts toward the attachment limits and requires **Attach Files** permission.
+Restoring an unconfirmed send returns the original editable text and selected
+files. Draft text is limited to 256 KiB; choose a file for larger text. Above
+8,000 UTF-8 bytes, formatting preview and automatic emoji shortcodes stay plain
+while editing.
+
 Today's messages show just the time. Yesterday's messages show **Yesterday at**
 before the time, and older messages show a numeric date and time, such as
 **10/15/26, 14:22**. Hover any timestamp to see the weekday, full date, year and
@@ -93,7 +102,7 @@ Create Thread action.
 
 In a server channel where you cannot send messages, the composer shows a
 permission explanation and its message controls stay disabled. Cressida checks
-channel access before sending text, images, GIFs or stickers. Threads also use
+channel access before sending text, files, GIFs or stickers. Threads also use
 their thread-specific posting permissions; archived threads must be reopened
 before you can post.
 
@@ -105,18 +114,18 @@ changes. Restoring access does not send or retry a message automatically.
 
 In server channels, actions you do not have permission for are hidden. For
 example, **Reply**, **Add Reaction** and **Create Thread** do not appear without
-the matching channel permission, and pasted images are refused without Attach
-Files. You can still join an existing reaction when you can read the message
-history. Actions also stay hidden while permissions are loading. Cressida checks
-the permission again when you use an action, so a role change cannot leave a
-stale button working.
+the matching channel permission, and file attachments require Attach Files. You
+can still join an existing reaction when you can read the message history.
+Actions also stay hidden while permissions are loading. Cressida checks the
+permission again when you use an action, so a role change cannot leave a stale
+button working.
 
 ## Edit and format your draft
 
-The **+** message tools menu includes **Paste from Clipboard**, **Create Poll**
-and **Record Voice Message**. See [Polls](polls.md) for voting and results, or
-[Voice messages](voice-messages.md) for recording, reviewing and sending audio
-without replacing your text draft.
+The **+** message tools menu includes **Upload Files**, **Paste from
+Clipboard**, **Create Poll** and **Record Voice Message**. See [Polls](polls.md)
+for voting and results, or [Voice messages](voice-messages.md) for recording,
+reviewing and sending audio without replacing your text draft.
 
 Right-click the message input or inline message editor for **Undo**, **Redo**,
 **Cut**, **Copy**, **Paste**, **Paste as plain text**, **Delete** and **Select
@@ -449,12 +458,14 @@ formatted text. Link underlines appear when you hover the link.
 
 ## Images and embeds
 
-Pasted images can be uploaded from the composer. Multiple images in a message
-appear together in a gallery. Links may show compact previews with a title,
-description or image. Previews also show their author and footer icons when
-provided. Their timestamps appear below the content using your local timezone
-and 12-hour or 24-hour clock choice, including **Today at**, **Yesterday at** or
-an explicit date. See [Images and video](media.md).
+Use **+ > Upload Files**, drop local files onto the conversation or composer, or
+paste an image to stage attachments. Review them before pressing **Send**. See
+[Sending files](media.md#send-files-and-images) for limits and controls.
+Multiple images in a message appear together in a gallery. Links may show
+compact previews with a title, description or image. Previews also show their
+author and footer icons when provided. Their timestamps appear below the content
+using your local timezone and 12-hour or 24-hour clock choice, including **Today
+at**, **Yesterday at** or an explicit date. See [Images and video](media.md).
 
 To remove a message's embeds, hover the message and click the **×** beside a
 preview, or right-click the message and choose **Remove Embeds**. You can remove

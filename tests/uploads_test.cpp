@@ -10,6 +10,55 @@ int main(int argc, char** argv) {
     return 2;
   using nlohmann::json;
   try {
+    const auto require = [](bool condition, const char* text) {
+      if (!condition)
+        throw std::runtime_error(text);
+    };
+    require(
+        !api::longMessageUpload(std::string(api::messageCharacterLimit, 'a'), 0),
+        "The exact base text allowance stays inline"
+    );
+    const auto textFile = api::longMessageUpload(std::string(api::messageCharacterLimit + 1, 'a') + "\n🌿", 0);
+    require(
+        textFile
+            && textFile->filename == "message.txt"
+            && textFile->mime == "text/plain"
+            && std::string(textFile->bytes.begin(), textFile->bytes.end())
+                == std::string(api::messageCharacterLimit + 1, 'a') + "\n🌿",
+        "Long messages retain exact UTF-8 bytes and line breaks in a text attachment"
+    );
+    require(
+        !api::longMessageUpload(std::string(api::premiumMessageCharacterLimit, 'a'), 2)
+            && api::longMessageUpload(std::string(api::premiumMessageCharacterLimit + 1, 'a'), 2),
+        "Full premium uses its larger text allowance"
+    );
+    require(
+        api::longMessageUpload(std::string(api::messageCharacterLimit + 1, 'a'), 3).has_value(),
+        "Basic premium retains the normal message allowance"
+    );
+    std::string unicode;
+    for (std::size_t i = 0; i < api::messageCharacterLimit; ++i)
+      unicode += "🌿";
+    require(!api::longMessageUpload(unicode, 0), "Text limits count characters rather than UTF-8 bytes");
+    api::Upload document{"report.pdf", "application/pdf", {'%', 'P', 'D', 'F', 0, 255}};
+    require(api::validUploads({document}), "Arbitrary bounded file types are ordinary attachments");
+    for (const std::string mime :
+         {"text/plain\r\nX-Test: bad", "text/plain;evil", "text//plain", "/plain", "text/", "bad"}) {
+      auto invalid = document;
+      invalid.mime = mime;
+      require(!api::validUploads({invalid}), "MIME metadata cannot inject headers or invalid media types");
+    }
+    auto large = document;
+    large.bytes.resize(api::maxUploadBytes);
+    require(
+        api::validUploads({large}) && !api::validUploads({large, document}),
+        "All file types share the aggregate byte limit"
+    );
+    require(
+        api::validUploads(std::vector<api::Upload>(api::maximumUploads, document))
+            && !api::validUploads(std::vector<api::Upload>(api::maximumUploads + 1, document)),
+        "The file-count limit includes generated text attachments"
+    );
     curl_global_init(CURL_GLOBAL_DEFAULT);
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
     std::vector<api::Upload> uploads{
@@ -94,6 +143,25 @@ int main(int argc, char** argv) {
     curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &code);
     if (voiceStatus != CURLE_OK || code != 200 || response != "ok")
       throw std::runtime_error("Multipart voice upload was not accepted by the fixture");
+    const std::vector<api::Upload> files{
+        document,
+        {"archive.bin", "application/octet-stream", {0, 255, 13, 10}},
+        {"audio.ogg", "audio/ogg", {'O', 'g', 'g', 'S', 0}},
+        *textFile
+    };
+    auto fileBody = api::messageBody("", api::MessageReference{"20", "10"}, {}, "123456791");
+    fileBody["attachments"] = json::array();
+    for (std::size_t i = 0; i < files.size(); ++i)
+      fileBody["attachments"].push_back({{"id", i}, {"filename", files[i].filename}});
+    auto fileMime = api::makeMessageMime(curl.get(), fileBody.dump(), files);
+    response.clear();
+    curl_easy_setopt(curl.get(), CURLOPT_MIMEPOST, fileMime.get());
+    const auto fileStatus = curl_easy_perform(curl.get());
+    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &code);
+    require(
+        fileStatus == CURLE_OK && code == 200 && response == "ok",
+        "The real multipart path preserves documents, binary data, audio and long text"
+    );
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

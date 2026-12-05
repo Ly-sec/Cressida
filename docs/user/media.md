@@ -1,23 +1,42 @@
 ---
 title: Images and video
 description:
-  Upload pasted images, browse galleries and use the native image and video
+  Send files and images, browse galleries and use the native image and video
   viewers.
 ---
 
-## Send an image
+## Send files and images
 
-Copy an image to the clipboard, focus the chat composer and paste it with
-**Ctrl+V**. Review the attachment before sending. Image uploads are supported;
-arbitrary file selection, file drag-and-drop and video-file uploads are not
-currently available in the composer.
+Choose **+ > Upload Files** beside the composer to open your desktop file
+chooser. You can also drag local files from your file manager onto the
+conversation or composer. Dropping copies them into the draft and keeps the
+original files on disk. Neither choosing nor dropping files sends them.
 
-Apps can request a local file through an attachment argument in a
-[slash command](slash-commands.md). These files use the inline command arguments
-and desktop file chooser.
+Documents, archives, audio, video and other nonempty files are supported. A
+draft accepts up to ten files with a combined size of 20 MiB. The service may
+apply lower account or channel limits. Directories and remote file URLs are not
+accepted. The chooser needs a working desktop FileChooser portal; drag and drop
+uses native Wayland file offers.
 
-To record microphone audio, use [Voice messages](voice-messages.md). This
-separate recorder does not enable arbitrary audio-file uploads.
+Review staged files before pressing **Send**. Images use thumbnails when a
+preview is available; other files show their names. Hover for the full filename
+and byte count. Click **×** to remove a file, or click an image thumbnail to
+inspect its preview. Existing text, replies and selected stickers stay in the
+draft. Changing conversations or losing attachment permission discards an
+unfinished selection. Unconfirmed sends offer **Restore** to recover the
+original draft and files.
+
+To paste an image, focus the composer and press **Ctrl+V**. PNG, JPEG and WebP
+clipboard images still use the same review and send flow.
+
+Long text can be sent as a generated `message.txt` attachment; see
+[Send a message](chat.md#send-a-message). This file counts toward the same
+limits.
+
+Apps can also request files through attachment arguments in a
+[slash command](slash-commands.md). To record microphone audio, use
+[Voice messages](voice-messages.md). Selected audio files remain ordinary
+attachments and do not become recorded voice messages.
 
 ## Randomize outgoing filenames
 

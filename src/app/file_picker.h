@@ -35,12 +35,25 @@ namespace app {
     int eventFd() const { return m_wake.fd(); }
     void open(
         std::uint64_t request, std::string title, std::vector<std::string> types, std::size_t maximum,
-        bool multiple = false
+        bool multiple = false, std::size_t maximumFiles = maximumSelectedFiles,
+        std::size_t maximumTotal = maximumSelectionBytes
     );
     void cancel();
+    void receiveFiles(std::uint64_t request, std::string uriList, std::size_t maximumFiles, std::size_t maximumTotal);
+    static std::vector<std::string> parseUriList(std::string_view text, std::size_t maximumFiles);
+    static PickedFile readFiles(
+        const std::vector<std::string>& uris, std::span<const std::string> types, std::size_t maximum,
+        std::size_t maximumTotal, GCancellable* cancellation = nullptr
+    );
     void save(std::uint64_t request, std::string name, std::string mime, std::vector<std::uint8_t> bytes);
     std::optional<PickedFile> poll();
-    static PickedFile readSelection(const std::string& uri, std::span<const std::string> types, std::size_t maximum);
+    static PickedFile readSelection(
+        const std::string& uri, std::span<const std::string> types, std::size_t maximum,
+        GCancellable* cancellation = nullptr
+    );
+    static constexpr std::size_t maximumSelectedFiles = 50;
+    static constexpr std::size_t maximumSelectionBytes = maximumSelectedFiles * 256 * 1024;
+    static constexpr std::size_t maximumFileBytes = 20 * 1024 * 1024;
     static PickedFile
     writeSelection(const std::string& uri, std::span<const std::uint8_t> bytes, GCancellable* cancellation = nullptr);
     static constexpr std::size_t maximumSavedBytes = 20 * 1024 * 1024;
@@ -52,9 +65,11 @@ namespace app {
       std::vector<std::string> types;
       std::size_t maximum;
       bool multiple = false;
+      std::size_t maximumFiles = maximumSelectedFiles, maximumTotal = maximumSelectionBytes;
       bool saving = false;
       std::string name;
       std::vector<std::uint8_t> bytes;
+      std::optional<std::string> uriList;
     };
     void run(std::stop_token stop);
     process::WakeEvent m_wake;

@@ -25,6 +25,7 @@ namespace app {
       ComposerFormatInfo{ComposerFormat::Link, "Insert Link", "link", ""},
   };
   inline constexpr std::size_t maximumComposerBytes = 8000;
+  inline constexpr std::size_t maximumMessageDraftBytes = 256 * 1024;
   inline constexpr std::size_t minimumCodeFence = 3;
   struct FormattedComposer {
     std::string text;

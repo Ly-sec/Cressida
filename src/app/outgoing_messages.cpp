@@ -44,9 +44,14 @@ namespace app {
   bool ClientApplication::queueOutgoing(
       std::string content, std::vector<api::Upload> uploads, std::vector<std::string> stickers,
       std::vector<api::Sticker> previews, bool consumeDraft, std::optional<api::Gif> gif,
-      std::optional<api::PollDraft> poll
+      std::optional<api::PollDraft> poll, bool textFile
   ) {
     const bool voice = uploads.size() == 1 && uploads.front().voice.has_value();
+    if (!api::validUploads(uploads)
+        || (textFile && (voice || uploads.empty() || uploads.back().mime != "text/plain"))) {
+      m_status = "Choose up to ten nonempty files totaling no more than 20 MiB.";
+      return false;
+    }
     if (!canSendToThread())
       return false;
     if ((!m_connected && !m_demo)
@@ -72,6 +77,8 @@ namespace app {
       slots += !pending.forwardComment.empty();
       if (pending.voice)
         retained += pending.voice->bytes.size();
+      if (pending.textFile)
+        retained += pending.textFile->bytes.size();
       for (const auto& image : pending.images) {
         retained += image.upload.bytes.size();
         retainedTextures += image.texture.allocationBytes;
@@ -148,7 +155,17 @@ namespace app {
         const auto& image = pending.images[i];
         const auto path = "pending-attachment:" + nonce + ":" + image.key;
         pending.preview.attachments.push_back(
-            {image.key, uploads[i].filename, {}, image.upload.mime, {path, image.texture.width, image.texture.height}}
+            {image.key,
+             uploads[i].filename,
+             {},
+             image.upload.mime,
+             image.texture.valid() ? api::Media{path, image.texture.width, image.texture.height} : api::Media{}}
+        );
+      }
+      if (textFile) {
+        pending.textFile = uploads.back();
+        pending.preview.attachments.push_back(
+            {.filename = uploads.back().filename, .contentType = uploads.back().mime}
         );
       }
       m_edit = {};
@@ -269,6 +286,7 @@ namespace app {
     }
     pending.images.clear();
     pending.voice.reset();
+    pending.textFile.reset();
     m_messageLayouts.erase(pending.preview.id);
   }
 
@@ -279,6 +297,8 @@ namespace app {
     m_sending = false;
   }
   void ClientApplication::revokeUnavailableOutgoing() {
+    if (m_composerFileRequest && !canChooseFiles())
+      cancelComposerFiles();
     if (m_voiceMessageSendRequested && !canRecordVoiceMessage())
       stopVoiceMessageRecording();
     for (auto& [_, pending] : m_pendingSends) {
@@ -296,6 +316,8 @@ namespace app {
               || (channel
                   && api::messageWriteAccess(*channel, permissions) == api::MessageWriteAccess::Allowed
                   && (!pending.poll || (permissions && (*permissions & api::permission::sendPolls)))
+                  && ((pending.images.empty() && !pending.textFile)
+                      || channelCan(pending.guild, pending.preview.channelId, can::attachFiles))
                   && (!pending.voice || channelCan(pending.guild, pending.preview.channelId, can::sendVoiceMessage)))))
         continue;
       pending.revoked->store(true);
@@ -911,7 +933,156 @@ namespace app {
           "The actual send path also replaces an unsupported static external emoji with its image link"
       );
       clearOutgoing();
-      std::clog << "Offline outgoing messages, emoji image links, confirmation ordering, recovery and cleanup passed\n";
+      openComposerTools();
+      require(
+          std::ranges::any_of(
+              m_contextEntries,
+              [](const auto& entry) { return entry.id == static_cast<int>(Action::UploadFiles) && entry.enabled; }
+          ),
+          "The composer menu offers working file selection"
+      );
+      pickComposerFiles();
+      PickedFile selected{.request = m_composerFileRequest};
+      selected.files = {
+          {.mime = "application/pdf", .name = "report.pdf", .bytes = {'%', 'P', 'D', 'F', 0}},
+          {.mime = "audio/ogg", .name = "clip.ogg", .bytes = {'O', 'g', 'g', 'S', 0}}
+      };
+      require(
+          composerFilesResult(selected) && m_attachments[m_channelId].size() == 2,
+          "Chooser results stage arbitrary file types without sending"
+      );
+      focusControl("composer");
+      pasteControl("composer", "Caption");
+    } else if (step == 16) {
+      require(
+          sceneContains("report.pdf", false) && sceneContains("clip.ogg", false),
+          "Native file cards show document and audio filenames"
+      );
+      require(
+          std::ranges::count(m_hits, Action::RemoveAttachment, &Hit::action) == 2,
+          "Each generic file has a retained native remove control"
+      );
+      send();
+      require(
+          m_pendingSends.size() == 1
+              && m_pendingSends.begin()->second.preview.attachments.size() == 2
+              && !(m_pendingSends.begin()->second.preview.flags & api::messageVoice)
+              && std::ranges::all_of(
+                  m_pendingSends.begin()->second.preview.attachments,
+                  [](const auto& file) { return file.image.url.empty() && !file.voice; }
+              ),
+          "Generic files stay filename cards and ordinary audio never becomes a recorded voice message"
+      );
+      const auto nonce = lastNonce();
+      api::Event failed{.operation = api::Operation::Send, .resource = m_channelId};
+      failed.nonce = nonce;
+      failed.error = "Synthetic file send failure";
+      outgoingResult(failed);
+      restoreOutgoing(nonce);
+      require(
+          m_drafts[m_channelId] == "Caption" && m_attachments[m_channelId].size() == 2,
+          "A failed file send restores its caption and all original bytes"
+      );
+      const auto nativeY =
+          m_fileDropBounds.y + Style::spaceMd + m_window.titlebarHeight() - layout::Window::titlebarHeight;
+      require(
+          m_window.acceptsFiles(m_fileDropBounds.x + Style::spaceMd, nativeY)
+              && !m_window.acceptsFiles(m_fileDropBounds.x - Style::spaceMd, nativeY),
+          "File drops target the conversation and composer rather than the sidebar"
+      );
+      const auto dropped = m_window.beginFileDrop();
+      m_window.filesDropped(dropped, {}, "Synthetic drop failure");
+      require(
+          m_composerFileRequest == 0 && m_attachments[m_channelId].size() == 2,
+          "Drop errors use the same staged-file flow without changing the existing draft"
+      );
+    } else if (step == 17) {
+      m_account.premiumType = 2;
+      const auto original = std::string(9000, 'x') + "\n🌿";
+      focusControl("composer");
+      m_inputs.at("composer")->selectAll();
+      pasteControl("composer", original);
+      require(m_drafts[m_channelId] == original, "Long pasted drafts survive beyond the former byte cap");
+      m_inputs.at("composer")->edit(Input::EditCommand::Undo);
+      require(m_drafts[m_channelId] == "Caption", "Long pastes retain native undo");
+      m_inputs.at("composer")->edit(Input::EditCommand::Redo);
+      send();
+      require(
+          m_pendingSends.size() == 1
+              && m_pendingSends.begin()->second.textFile
+              && m_pendingSends.begin()->second.preview.content.empty()
+              && m_pendingSends.begin()->second.preview.attachments.size() == 3
+              && std::string(
+                     m_pendingSends.begin()->second.textFile->bytes.begin(),
+                     m_pendingSends.begin()->second.textFile->bytes.end()
+                 ) == original,
+          "Send turns the entire long draft into one exact UTF-8 text file beside the selected files"
+      );
+      const auto nonce = lastNonce();
+      api::Event failed{.operation = api::Operation::Send, .resource = m_channelId};
+      failed.nonce = nonce;
+      failed.error = "Synthetic text-file send failure";
+      outgoingResult(failed);
+      restoreOutgoing(nonce);
+      require(
+          m_drafts[m_channelId] == original && m_attachments[m_channelId].size() == 2,
+          "Text-file restoration returns editable text without staging a duplicate generated attachment"
+      );
+    } else if (step == 18) {
+      focusControl("composer");
+      m_inputs.at("composer")->selectAll();
+      pasteControl("composer", std::string(api::premiumMessageCharacterLimit, 'p'));
+      send();
+      require(
+          m_pendingSends.size() == 1
+              && !m_pendingSends.begin()->second.textFile
+              && m_pendingSends.begin()->second.preview.content.size() == api::premiumMessageCharacterLimit,
+          "The exact full-premium text allowance remains an ordinary message"
+      );
+      clearOutgoing();
+      m_account.premiumType = 0;
+      pickComposerFiles();
+      PickedFile batch{.request = m_composerFileRequest};
+      for (std::size_t i = 0; i < api::maximumUploads; ++i)
+        batch.files.push_back(
+            {.mime = "application/octet-stream", .name = "file-" + std::to_string(i) + ".bin", .bytes = {0, 255}}
+        );
+      require(
+          composerFilesResult(batch) && m_attachments[m_channelId].size() == api::maximumUploads,
+          "The chooser can stage the full file-count allowance"
+      );
+      pasteControl("composer", std::string(api::messageCharacterLimit + 1, 'a'));
+      send();
+      require(
+          m_pendingSends.empty()
+              && m_attachments[m_channelId].size() == api::maximumUploads
+              && m_drafts[m_channelId].size() == api::messageCharacterLimit + 1,
+          "A generated eleventh attachment is rejected while preserving every file and the entire text draft"
+      );
+    } else if (step == 19) {
+      const auto remove = std::ranges::find(m_hits, Action::RemoveAttachment, &Hit::action);
+      require(remove != m_hits.end(), "Generic files remain removable after a rejected send");
+      activate(*remove);
+      require(
+          m_attachments[m_channelId].size() == api::maximumUploads - 1,
+          "The real remove action frees an attachment slot"
+      );
+      pickComposerFiles();
+      const auto staleRequest = m_composerFileRequest;
+      cancelComposerFiles();
+      PickedFile stale{.request = staleRequest, .mime = "text/plain", .name = "late.txt", .bytes = {'x'}};
+      require(
+          !composerFilesResult(stale) && m_attachments[m_channelId].size() == api::maximumUploads - 1,
+          "Cancelled or navigated picker requests cannot add files to a later draft"
+      );
+      send();
+      require(
+          m_pendingSends.size() == 1
+              && m_pendingSends.begin()->second.preview.attachments.size() == api::maximumUploads,
+          "Freeing one slot allows the long-text attachment to join the selected files"
+      );
+      clearOutgoing();
+      std::clog << "Offline outgoing files, long text, drop fences, emoji links, recovery and cleanup passed\n";
     }
     m_window.invalidate();
   }

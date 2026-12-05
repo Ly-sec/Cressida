@@ -12,7 +12,6 @@
 
 namespace app {
   namespace {
-    constexpr std::size_t maximumFile = 10 * 1024 * 1024;
     bool cropDimensions(std::span<const std::uint8_t> bytes, std::string_view mime) {
       int w = 0, h = 0;
       const auto bounded = [&] { return w > 0 && h > 0 && w <= 4096 && h <= 4096 && std::int64_t(w) * h <= 8388608; };
@@ -75,13 +74,14 @@ namespace app {
       std::string path, uri, error;
       std::vector<std::string> uris;
       bool multiple = false;
+      std::size_t maximumFiles = FilePicker::maximumSelectedFiles;
       bool received = false, cancelled = false;
     };
     using SelectionRef = std::shared_ptr<Selection>;
     PickedFile selectFile(
         GMainContext* context, GCancellable* cancellation, std::uint64_t id, const std::string& title,
         const std::vector<std::string>& types, std::size_t maximum, bool multiple, bool saving, const std::string& name,
-        std::span<const std::uint8_t> bytes
+        std::span<const std::uint8_t> bytes, std::size_t maximumFiles, std::size_t maximumTotal
     ) {
       PickedFile result{.request = id};
       GError* error = nullptr;
@@ -95,6 +95,7 @@ namespace app {
       }
       auto state = std::make_shared<Selection>(context);
       state->multiple = multiple;
+      state->maximumFiles = maximumFiles;
       const auto token = "cressida_" + std::to_string(getpid()) + "_" + std::to_string(id);
       std::string sender = g_dbus_connection_get_unique_name(connection);
       if (sender.starts_with(':'))
@@ -118,9 +119,9 @@ namespace app {
               gchar** uris = nullptr;
               if (g_variant_lookup(values, "uris", "^as", &uris) && uris && uris[0]) {
                 for (std::size_t i = 0; uris[i]; ++i) {
-                  if (i >= 50 || (!selection->multiple && i > 0)) {
-                    selection->error =
-                        selection->multiple ? "Select no more than 50 local files." : "Select exactly one local file.";
+                  if (i >= selection->maximumFiles || (!selection->multiple && i > 0)) {
+                    selection->error = selection->multiple ? "Too many files selected. Choose a smaller batch."
+                                                           : "Select exactly one local file.";
                     break;
                   }
                   selection->uris.emplace_back(uris[i]);
@@ -231,17 +232,17 @@ namespace app {
               result.files.clear();
               break;
             }
-            auto file = FilePicker::readSelection(uri, types, maximum);
+            auto file = FilePicker::readSelection(uri, types, maximum, cancellation);
             total += file.bytes.size();
-            if (total > 50 * 256 * 1024) {
+            if (total > maximumTotal) {
               result.files.clear();
-              result.error = "Choose files totalling no more than 12.5 MiB.";
+              result.error = "The selected files exceed the upload size limit.";
               break;
             }
             result.files.push_back(std::move(file));
           }
         } else
-          result = FilePicker::readSelection(state->uri, types, maximum);
+          result = FilePicker::readSelection(state->uri, types, maximum, cancellation);
         result.request = id;
       }
       return result;
@@ -256,7 +257,8 @@ namespace app {
     m_worker.join();
   }
   void FilePicker::open(
-      std::uint64_t id, std::string title, std::vector<std::string> types, std::size_t maximum, bool multiple
+      std::uint64_t id, std::string title, std::vector<std::string> types, std::size_t maximum, bool multiple,
+      std::size_t maximumFiles, std::size_t maximumTotal
   ) {
     cancel();
     {
@@ -265,8 +267,10 @@ namespace app {
           .id = id,
           .title = std::move(title),
           .types = std::move(types),
-          .maximum = std::min(maximumFile, maximum),
-          .multiple = multiple
+          .maximum = std::min(maximumFileBytes, maximum),
+          .multiple = multiple,
+          .maximumFiles = std::clamp(maximumFiles, std::size_t{1}, maximumSelectedFiles),
+          .maximumTotal = std::min(maximumTotal, maximumSavedBytes)
       };
     }
     m_condition.notify_all();
@@ -276,6 +280,68 @@ namespace app {
     m_pending.reset();
     if (m_active)
       g_cancellable_cancel(m_active);
+  }
+  std::vector<std::string> FilePicker::parseUriList(std::string_view text, std::size_t maximumFiles) {
+    constexpr std::size_t maximumUriListBytes = 256 * 1024;
+    constexpr std::size_t maximumUriBytes = 16384;
+    if (text.size() > maximumUriListBytes || text.contains('\0'))
+      return {};
+    std::vector<std::string> uris;
+    while (!text.empty()) {
+      const auto newline = text.find('\n');
+      auto line = text.substr(0, newline);
+      if (line.ends_with('\r'))
+        line.remove_suffix(1);
+      if (!line.empty() && !line.starts_with('#')) {
+        if (!line.starts_with("file://") || line.size() > maximumUriBytes || uris.size() >= maximumFiles)
+          return {};
+        uris.emplace_back(line);
+      }
+      if (newline == std::string_view::npos)
+        break;
+      text.remove_prefix(newline + 1);
+    }
+    return uris;
+  }
+  PickedFile FilePicker::readFiles(
+      const std::vector<std::string>& uris, std::span<const std::string> types, std::size_t maximum,
+      std::size_t maximumTotal, GCancellable* cancellation
+  ) {
+    PickedFile result;
+    std::size_t total = 0;
+    for (const auto& uri : uris) {
+      auto file = readSelection(uri, types, std::min(maximum, maximumTotal - total), cancellation);
+      if (file.cancelled) {
+        result.cancelled = true;
+        result.files.clear();
+        return result;
+      }
+      if (!file.error.empty()) {
+        result.error = file.error;
+        result.files.clear();
+        return result;
+      }
+      total += file.bytes.size();
+      result.files.push_back(std::move(file));
+    }
+    return result;
+  }
+  void
+  FilePicker::receiveFiles(std::uint64_t id, std::string uriList, std::size_t maximumFiles, std::size_t maximumTotal) {
+    cancel();
+    {
+      std::lock_guard lock(m_mutex);
+      m_pending = Request{
+          .id = id,
+          .types = {"*/*"},
+          .maximum = maximumFileBytes,
+          .multiple = true,
+          .maximumFiles = std::min(maximumFiles, maximumSelectedFiles),
+          .maximumTotal = std::min(maximumTotal, maximumSavedBytes),
+          .uriList = std::move(uriList)
+      };
+    }
+    m_condition.notify_all();
   }
   void FilePicker::save(std::uint64_t id, std::string name, std::string mime, std::vector<std::uint8_t> bytes) {
     auto* validName = g_utf8_make_valid(name.data(), name.size());
@@ -323,12 +389,18 @@ namespace app {
         m_active = cancellation;
       }
       PickedFile result;
-      if (request.saving && (request.bytes.empty() || request.bytes.size() > maximumSavedBytes))
+      if (request.uriList) {
+        const auto uris = parseUriList(*request.uriList, request.maximumFiles);
+        if (uris.empty())
+          result.error = "Drop local files within the available attachment count.";
+        else
+          result = readFiles(uris, request.types, request.maximum, request.maximumTotal, cancellation);
+      } else if (request.saving && (request.bytes.empty() || request.bytes.size() > maximumSavedBytes))
         result.error = "This image is empty or too large to save.";
       else
         result = selectFile(
             context, cancellation, request.id, request.title, request.types, request.maximum, request.multiple,
-            request.saving, request.name, request.bytes
+            request.saving, request.name, request.bytes, request.maximumFiles, request.maximumTotal
         );
       result.request = request.id;
       result.saving = request.saving;
@@ -386,8 +458,9 @@ namespace app {
     g_main_context_pop_thread_default(context);
     g_main_context_unref(context);
   }
-  PickedFile
-  FilePicker::readSelection(const std::string& uri, std::span<const std::string> types, std::size_t maximum) {
+  PickedFile FilePicker::readSelection(
+      const std::string& uri, std::span<const std::string> types, std::size_t maximum, GCancellable* cancellation
+  ) {
     PickedFile result;
     if (!uri.starts_with("file://") || uri.size() > 16384 || uri.find('\0') != std::string::npos) {
       result.error = "Select a local file.";
@@ -403,7 +476,7 @@ namespace app {
       return result;
     }
     const int descriptor = ::open(filename, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    auto* basename = g_path_get_basename(filename);
+    auto* basename = g_filename_display_basename(filename);
     result.name = basename;
     g_free(basename);
     g_free(filename);
@@ -419,9 +492,14 @@ namespace app {
       result.error = "Could not read the selected file.";
       return result;
     }
-    maximum = std::min(maximum, maximumFile);
+    maximum = std::min(maximum, maximumFileBytes);
     std::array<char, 16384> buffer;
     for (;;) {
+      if (cancellation && g_cancellable_is_cancelled(cancellation)) {
+        result.cancelled = true;
+        result.bytes.clear();
+        return result;
+      }
       const auto read = ::read(descriptor, buffer.data(), buffer.size());
       if (read < 0 && errno == EINTR)
         continue;

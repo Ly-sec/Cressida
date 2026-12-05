@@ -741,6 +741,10 @@ namespace app::layout {
     static constexpr float removeLeft = size - removeSize + Style::spaceXs;
     static constexpr float height = size + topInset * 2;
     static constexpr float composerReserve = height + Style::spaceLg + Style::spaceXs;
+    static constexpr float fileInset = Style::spaceXs;
+    static constexpr float fileGlyphSize = Style::glyphSizeLarge;
+    static constexpr float fileGlyphTop = Style::spaceMd;
+    static constexpr float filenameTop = size - Style::fontSizeDescription - Style::spaceSm;
   };
   struct WaveGreeting {
     static constexpr float left = Style::spaceLg;

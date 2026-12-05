@@ -56,7 +56,7 @@ accept the value; **Tab** accepts it and moves to another argument. Use
 input methods remain available.
 
 For an attachment argument, choose a local file with the desktop file chooser.
-Use the attachment chip's remove control to remove it. Files can be up to 10 MiB
+Use the attachment chip's remove control to remove it. Files can be up to 20 MiB
 each, with up to ten files and 20 MiB total per command. The app or service may
 impose additional limits.
 

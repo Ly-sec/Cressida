@@ -34,6 +34,15 @@ namespace api {
       return {};
     }
   } // namespace
+  std::size_t messageTextLimit(int premiumType) {
+    constexpr int fullPremiumType = 2;
+    return premiumType == fullPremiumType ? premiumMessageCharacterLimit : messageCharacterLimit;
+  }
+  std::optional<Upload> longMessageUpload(const std::string& text, int premiumType) {
+    if (utf8Length(text) <= messageTextLimit(premiumType))
+      return {};
+    return Upload{"message.txt", "text/plain", {text.begin(), text.end()}};
+  }
   bool randomizeMediaFilenames(std::vector<Upload>& uploads, bool enabled) {
     if (!enabled)
       return true;
@@ -82,10 +91,10 @@ namespace api {
       throw std::runtime_error("Invalid message attachments");
     MessageMime mime(curl_mime_init(curl), curl_mime_free);
     if (!mime)
-      throw std::runtime_error("Could not allocate image upload");
+      throw std::runtime_error("Could not allocate file upload");
     auto check = [](CURLcode code) {
       if (code != CURLE_OK)
-        throw std::runtime_error("Could not prepare image upload");
+        throw std::runtime_error("Could not prepare file upload");
     };
     auto part = [&] {
       auto* value = curl_mime_addpart(mime.get());

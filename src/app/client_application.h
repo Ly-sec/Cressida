@@ -207,6 +207,7 @@ namespace app {
       FavoriteGif,
       Composer,
       ComposerTools,
+      UploadFiles,
       CreatePoll,
       RecordVoiceMessage,
       VoiceMessagePlayback,
@@ -584,6 +585,10 @@ namespace app {
     layout::Frame m_voiceMessageVolumeAnchor, m_voiceMessageVolumeBounds;
     std::uint64_t m_voiceMessageGeneration = 0;
     void openComposerTools();
+    bool canChooseFiles() const;
+    void pickComposerFiles(bool chooser = true);
+    void cancelComposerFiles();
+    bool composerFilesResult(PickedFile& result);
     void openPoll();
     struct ForwardDestination {
       std::string guild, channel, name, detail, avatar;
@@ -1379,6 +1384,9 @@ namespace app {
     SessionStore m_sessionStore;
     ThemeRuntime m_themes;
     FilePicker m_filePicker;
+    std::uint64_t m_composerFileRequest = 0, m_composerFileSession = 0;
+    std::string m_composerFileChannel, m_composerFileGuild;
+    layout::Frame m_fileDropBounds{};
     ServerSettingsState m_serverSettings;
     ServerAuditState m_serverAudit;
     ServerCommandsState m_serverCommands;
@@ -1942,6 +1950,7 @@ namespace app {
       std::shared_ptr<std::atomic_bool> revoked;
       std::optional<api::PollDraft> poll;
       std::optional<api::Upload> voice;
+      std::optional<api::Upload> textFile;
       std::optional<api::ForwardReference> forward;
       std::string forwardComment;
       bool completed = false, composer = false, securityChallenge = false;
@@ -1950,7 +1959,7 @@ namespace app {
     bool queueOutgoing(
         std::string content, std::vector<api::Upload> uploads = {}, std::vector<std::string> stickers = {},
         std::vector<api::Sticker> previews = {}, bool consumeDraft = true, std::optional<api::Gif> gif = {},
-        std::optional<api::PollDraft> poll = {}
+        std::optional<api::PollDraft> poll = {}, bool textFile = false
     );
     void confirmOutgoing(api::Message& message);
     void outgoingResult(api::Event& event);
@@ -1962,7 +1971,7 @@ namespace app {
     void drawMessageSecurity(Node& root, float width, float height);
     void demoOutgoingStep();
     static constexpr int permissionsReplayFrames = 16;
-    static constexpr int outgoingReplayFrames = 16;
+    static constexpr int outgoingReplayFrames = 20;
     std::vector<std::string> m_demoOutgoingNonces;
     std::uint32_t m_demoOutgoingTexture = 0;
     struct ViewerImage {

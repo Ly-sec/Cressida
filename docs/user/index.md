@@ -26,16 +26,15 @@ sample conversations. Demo mode does not sign in or connect to your account.
 
 ## What is available?
 
-Text chat, one-to-one and group DMs, threads, forum posts, rich profiles, image
+Text chat, one-to-one and group DMs, threads, forum posts, rich profiles, file
 uploads, native media viewing and voice chat are available. Experimental
 [screen sharing](screen-sharing.md) can capture a screen or window and
 application audio. Desktop tray integration, notifications and per-account
 appearance settings help it fit into your session.
 
-:::caution[Early development] Video calls, arbitrary chat file uploads and file
-drag-and-drop are not available yet. Some settings and actions are incomplete.
-See the [capabilities and FAQ](faq.md) before making Cressida your main client.
-:::
+:::caution[Early development] Video calls are not available yet. Some settings
+and actions are incomplete. See the [capabilities and FAQ](faq.md) before making
+Cressida your main client. :::
 
 ## Find a guide
 

@@ -13,7 +13,7 @@ description:
 | Inbox          | Unread conversations, mentions, synced bookmarks and reminders.            |
 | App commands   | Slash-command picker, app filtering, arguments and responses.              |
 | Rich content   | Markdown, embeds, custom emoji, GIFs, stickers and [polls](polls.md).      |
-| Uploads        | Pasted chat images and files requested by slash commands.                  |
+| Uploads        | File chooser, file drag and drop, pasted images and long text as a file.   |
 | Media viewing  | Image galleries and native received-video playback.                        |
 | Voice          | Server voice channels and joining existing direct or group calls.          |
 | Screen sharing | Experimental screen/window capture, application audio and stream viewing.  |
@@ -24,10 +24,9 @@ description:
 
 ## What is not supported yet?
 
-Video calls, arbitrary chat file uploads, file drag-and-drop and multiple
-remembered accounts are not available yet. Some account, moderation and other
-settings or actions remain incomplete. A visible unavailable control should not
-be taken as a working feature.
+Video calls and multiple remembered accounts are not available yet. Some
+account, moderation and other settings or actions remain incomplete. A visible
+unavailable control should not be taken as a working feature.
 
 ## Can I use voice chat?
 
@@ -38,9 +37,8 @@ incoming-call notifications are not implemented. See [Voice chat](voice.md).
 
 ## Is video supported?
 
-Received video attachments can play in the native viewer. Video calls and
-video-file uploads from the composer are separate features and are not currently
-supported.
+Received video attachments can play in the native viewer. You can also select or
+drop video files to send them from the composer. Camera calls are not supported.
 
 Experimental [screen sharing](screen-sharing.md) is separate from camera calls.
 It needs PipeWire and a working ScreenCast portal for your desktop. A local

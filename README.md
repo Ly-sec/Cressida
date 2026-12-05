@@ -83,13 +83,13 @@ can remember your sign-in. Signing out removes the saved login.
 
 ## Current limitations
 
-Video calls, arbitrary chat file uploads and file drag-and-drop are not
-available yet. Voice supports server channels and joining existing direct or
-group calls; see the [voice guide](docs/user/voice.md) for settings and current
-limits. Screen sharing needs PipeWire and your desktop's ScreenCast portal; see
-the [screen sharing guide](docs/user/screen-sharing.md) for setup and current
-limits. Image uploads are supported. Some service controls and settings remain
-incomplete.
+Video calls are not available yet. Voice supports server channels and joining
+existing direct or group calls; see the [voice guide](docs/user/voice.md) for
+settings and current limits. Screen sharing needs PipeWire and your desktop's
+ScreenCast portal; see the [screen sharing guide](docs/user/screen-sharing.md)
+for setup and current
+limits. File selection, file drag and drop, and pasted image uploads are
+supported. Some service controls and settings remain incomplete.
 
 ## Contributing
 

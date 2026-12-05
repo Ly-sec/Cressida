@@ -1,4 +1,5 @@
 #include "app/client_application.h"
+#include "app/composer_format.h"
 #include "app/controls/chat_input.h"
 #include "app/font_catalog.h"
 #include "app/stream_popout.h"
@@ -579,6 +580,16 @@ namespace app {
     });
     TextInputEdit edit;
     edit.hasCommitText = true;
+    if (id == "composer") {
+      const auto state = input->second->textInputState();
+      const auto selected = std::max(state.anchor, state.cursor) - std::min(state.anchor, state.cursor);
+      if (text.size() > maximumMessageDraftBytes
+          || input->second->value().size() - selected > maximumMessageDraftBytes - text.size()) {
+        m_status = "The draft exceeds the 256 KiB text limit. Choose a file to send larger text.";
+        m_window.invalidate();
+        return;
+      }
+    }
     edit.commitText = std::move(text);
     input->second->textInputApplyEdit(edit);
     m_window.invalidate();
@@ -669,9 +680,12 @@ namespace app {
             m_forwardEditor->comment = text;
           m_dialogError.clear();
         } else if (id == "composer") {
-          if (text.size() <= 8000 && selectedChannelWriteAccess() == api::MessageWriteAccess::Allowed) {
+          if (text.size() <= maximumMessageDraftBytes
+              && selectedChannelWriteAccess() == api::MessageWriteAccess::Allowed) {
             m_drafts[m_channelId] = text;
             m_edit.end(text);
+          } else if (text.size() > maximumMessageDraftBytes) {
+            m_status = "The draft exceeds the 256 KiB text limit. Choose a file to send larger text.";
           }
         } else if (id.starts_with("poll-create:") && m_pollEditor && m_dialogKind == "poll-create") {
           const auto limit = id == "poll-create:question" ? api::pollQuestionLimit : api::pollAnswerLimit;

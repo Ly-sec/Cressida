@@ -64,9 +64,10 @@ namespace {
   // Keep in sync with cairo_text_renderer single-texture width clip (GL_MAX_TEXTURE_SIZE).
   constexpr float kMaxLabelRasterWidth = 8192.0F - 64.0F;
   constexpr auto kTypingUndoCoalesceWindow = std::chrono::milliseconds(1000);
-  // Multiline mode: vertical text inset and the stub
+  // Multiline mode: vertical text inset, wheel step in lines, and the stub
   // highlight width (in em) marking a selected line break.
   constexpr float kMultilinePadV = Style::spaceSm;
+  constexpr int kWheelScrollLines = 3;
   constexpr float kSelectionLineBreakStubEm = 0.4F;
   constexpr float kLineYEpsilon = 0.5F;
 
@@ -335,20 +336,25 @@ Input::Input() {
     }
   });
   area->setOnAxisHandler([this](const InputArea::PointerData& data) {
-    if (data.axis != WL_POINTER_AXIS_VERTICAL_SCROLL) {
-      return false;
-    }
-    if (m_multiline) {
-      if (data.axisSource == WL_POINTER_AXIS_SOURCE_WHEEL || data.axisSource == WL_POINTER_AXIS_SOURCE_WHEEL_TILT)
-        return scrollText(data.axisLines != 0.0F ? data.axisLines : data.scrollSteps(), true);
-      return scrollText(data.scrollDelta(currentLineHeight()));
-    }
-    if (m_inputArea == nullptr || !m_inputArea->focused()) {
+    if (data.axis != WL_POINTER_AXIS_VERTICAL_SCROLL || m_inputArea == nullptr || !m_inputArea->focused()) {
       return false;
     }
     const float delta = data.scrollSteps();
     if (delta == 0.0F) {
       return false;
+    }
+    if (m_multiline) {
+      // Pan the viewport without moving the caret.
+      const float step = currentLineHeight() * static_cast<float>(kWheelScrollLines);
+      const float previous = m_scrollOffsetY;
+      m_scrollOffsetY += delta > 0.0F ? -step : step;
+      clampScrollOffsetY();
+      if (std::abs(m_scrollOffsetY - previous) < 0.001F) {
+        return false;
+      }
+      updateInteractiveGeometry();
+      markPaintDirty();
+      return true;
     }
     resetUndoCoalescing();
     // Wheel should move caret through text, not pan viewport directly.
@@ -532,7 +538,8 @@ void Input::setMultiline(bool enabled) {
     }
   }
   if (!enabled) {
-    m_textViewport->setTextPixelSnap(true);
+    if (m_textScrollbar)
+      m_textViewport->setTextPixelSnap(true);
     syncSelectionLineRects(0);
     if (m_selectionRect != nullptr) {
       m_selectionRect->setVisible(false);
@@ -1100,7 +1107,8 @@ void Input::syncLabelScrollPosition() {
     return;
   }
   if (m_multiline) {
-    m_textViewport->setTextScrollOffset(-m_scrollOffsetY);
+    if (m_textScrollbar)
+      m_textViewport->setTextScrollOffset(-m_scrollOffsetY);
     m_label->setPosition(0.0F, m_cachedLabelY - m_scrollOffsetY);
     return;
   }
@@ -1869,7 +1877,7 @@ void Input::scrollTextToStart() { setTextScrollOffset(0.0F); }
 
 bool Input::scrollText(float delta, bool byLine, bool animate) {
   const float maximum = contentTextHeight() - textViewportHeight();
-  if (!m_enabled || !m_multiline || !std::isfinite(delta) || delta == 0.0F || maximum <= 0.0F)
+  if (!m_textScrollbar || !m_enabled || !m_multiline || !std::isfinite(delta) || delta == 0.0F || maximum <= 0.0F)
     return false;
   if (!byLine) {
     setTextScrollOffset(m_scrollOffsetY + delta);
@@ -2140,7 +2148,11 @@ void Input::ensureCursorVisibleY() {
 }
 
 void Input::clampScrollOffsetY() {
-  m_textScrollAnimation.limit(m_scrollOffsetY, contentTextHeight() - textViewportHeight());
+  const float maxOffset = std::max(0.0F, contentTextHeight() - textViewportHeight());
+  if (m_textScrollbar)
+    m_textScrollAnimation.limit(m_scrollOffsetY, maxOffset);
+  else
+    m_scrollOffsetY = std::clamp(m_scrollOffsetY, 0.0F, maxOffset);
 }
 
 void Input::clampEditState() {

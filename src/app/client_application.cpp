@@ -478,9 +478,9 @@ namespace app {
     m_window.animate = [this] {
       const auto now = ScrollMotion::Clock::now();
       bool active = m_scrolling.tick(now);
-      for (const auto& [id, input] : m_inputs)
-        if (input->parent() && input->enabled())
-          active |= input->tickTextScroll(now);
+      if (const auto composer = m_inputs.find("composer");
+          composer != m_inputs.end() && composer->second->parent() && composer->second->enabled())
+        active |= composer->second->tickTextScroll(now);
       if (m_preferences.reducedMotion || settingsVisible() || (!m_demo && !m_window.active()))
         m_folderMotion.finish();
       const bool railDrag = tickRailDrag();
@@ -867,18 +867,22 @@ namespace app {
         return;
       }
       const float sceneY = m_pointerY + m_window.titlebarHeight() - layout::Window::titlebarHeight;
-      for (Node* node = m_controlInput.inputAreaAt(m_pointerX, sceneY); node; node = node->parent()) {
-        auto* input = dynamic_cast<Input*>(node);
-        if (!input)
-          continue;
-        const bool precise = m_window.preciseScroll();
-        const float detents = m_window.scrollWheelDetents();
-        const float amount = precise ? delta : detents != 0.0F ? detents : delta / Style::scrollWheelStep;
-        if (input->scrollText(amount, !precise, !precise && m_animateWheel && !m_preferences.reducedMotion)) {
-          m_window.invalidate();
-          return;
+      if (const auto composer = m_inputs.find("composer"); composer != m_inputs.end()
+          && composer->second->parent()
+          && composer->second->containsScenePoint(m_pointerX, sceneY)) {
+        for (const Node* node = m_controlInput.inputAreaAt(m_pointerX, sceneY); node; node = node->parent()) {
+          if (node != composer->second)
+            continue;
+          const bool precise = m_window.preciseScroll();
+          const float detents = m_window.scrollWheelDetents();
+          const float amount = precise ? delta : detents != 0.0F ? detents : delta / Style::scrollWheelStep;
+          const bool animate = !precise && m_animateWheel && !m_preferences.reducedMotion;
+          if (composer->second->scrollText(amount, !precise, animate)) {
+            m_window.invalidate();
+            return;
+          }
+          break;
         }
-        break;
       }
       if (!m_attachments[m_channelId].empty()
           && m_pointerX >= m_attachmentX

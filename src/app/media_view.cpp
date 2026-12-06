@@ -200,7 +200,7 @@ namespace app {
         m_imageStatus = "The save dialog is unavailable in this offline preview.";
       else {
         m_imageSaveRequest = ++m_imageSaveSerial;
-        m_filePicker.save(m_imageSaveRequest, std::move(name), std::move(mime), {bytes.begin(), bytes.end()});
+        saveFileChooser(m_imageSaveRequest, std::move(name), std::move(mime), {bytes.begin(), bytes.end()});
         m_imageStatus = "Choose where to save the image…";
       }
     }

@@ -509,7 +509,7 @@ namespace app {
     }
     m_slashFileOption = index;
     m_slashFileRequest = commandFileRequestTag | ++m_serverUploadSerial;
-    m_filePicker.open(m_slashFileRequest, "Choose a command attachment", {"*/*"}, api::maxUploadBytes);
+    openFileChooser(m_slashFileRequest, "Choose a command attachment", {"*/*"}, api::maxUploadBytes);
   }
   bool ClientApplication::slashAttachmentResult(const PickedFile& result) {
     if (!m_slashFileRequest || result.saving || result.request != m_slashFileRequest)

@@ -141,7 +141,7 @@ namespace {
     guint object = 0;
     guint response = 0;
     bool valid = false, opening = false;
-    std::string destination;
+    std::string destination, parentWindow;
     std::vector<std::string> destinations;
     SavePortal() {
       g_test_dbus_up(bus);
@@ -177,8 +177,13 @@ namespace {
             g_variant_lookup(options, "modal", "b", &modal);
             g_variant_lookup(options, "multiple", "b", &multiple);
             auto* filters = g_variant_lookup_value(options, "filters", G_VARIANT_TYPE("a(sa(us))"));
-            portal.valid =
-                parent && !*parent && token && accept && modal && filters && g_variant_n_children(filters) == 1;
+            portal.valid = parent
+                && std::string_view(parent) == portal.parentWindow
+                && token
+                && accept
+                && modal
+                && filters
+                && g_variant_n_children(filters) == 1;
             if (portal.opening) {
               portal.valid = portal.valid
                   && std::string_view(method) == "OpenFile"
@@ -585,6 +590,18 @@ int main() {
           result.request == 22 && result.cancelled && result.files.empty(),
           "Cancelling OpenFile publishes no selected files"
       );
+      portal.response = 0;
+      portal.parentWindow = "wayland:picker-handle";
+      picker.open(23, "Choose message attachments", {"*/*"}, 512, true, 2, 1024, "wayland:picker-handle");
+      result = waitForResult(picker);
+      require(
+          portal.valid && result.request == 23 && result.error.empty() && result.files.size() == 2,
+          "OpenFile carries the window's portal parent handle"
+      );
+      portal.parentWindow.clear();
+      const auto generation = picker.cancelGeneration();
+      picker.cancel();
+      require(picker.cancelGeneration() != generation, "A cancel advances the cancel generation");
       portal.opening = false;
       portal.destinations.clear();
       std::filesystem::remove(target);
@@ -594,6 +611,14 @@ int main() {
       require(
           result.request == 16 && result.saving && result.cancelled && !std::filesystem::exists(target),
           "Cancelling the native save chooser never creates the destination"
+      );
+      portal.response = 0;
+      portal.parentWindow = "wayland:picker-handle";
+      picker.save(17, "original.png", "image/png", png, "wayland:picker-handle");
+      result = waitForResult(picker);
+      require(
+          portal.valid && result.request == 17 && result.saving && !result.cancelled,
+          "SaveFile carries the window's portal parent handle"
       );
     }
   } catch (const std::exception& error) {

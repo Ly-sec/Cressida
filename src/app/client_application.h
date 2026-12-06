@@ -590,6 +590,12 @@ namespace app {
     void cancelComposerFiles();
     bool composerFilesResult(PickedFile& result);
     void receiveComposerFiles(std::uint64_t request, std::string files, std::string mime = "text/uri-list");
+    void openFileChooser(
+        std::uint64_t request, std::string title, std::vector<std::string> types, std::size_t maximum,
+        bool multiple = false, std::size_t maximumFiles = FilePicker::maximumSelectedFiles,
+        std::size_t maximumTotal = FilePicker::maximumSelectionBytes
+    );
+    void saveFileChooser(std::uint64_t request, std::string name, std::string mime, std::vector<std::uint8_t> bytes);
     void openPoll();
     struct ForwardDestination {
       std::string guild, channel, name, detail, avatar;

@@ -48,7 +48,7 @@ namespace app {
     if (!chooser)
       return;
     if (!m_demo)
-      m_filePicker.open(
+      openFileChooser(
           m_composerFileRequest, "Choose message attachments", {"*/*"}, api::maxUploadBytes - bytes, true,
           api::maximumUploads - attachments.size(), api::maxUploadBytes - bytes
       );
@@ -131,6 +131,34 @@ namespace app {
         std::move(mime)
     );
   }
+  void ClientApplication::openFileChooser(
+      std::uint64_t request, std::string title, std::vector<std::string> types, std::size_t maximum, bool multiple,
+      std::size_t maximumFiles, std::size_t maximumBytes
+  ) {
+    m_filePicker.cancel();
+    const auto generation = m_filePicker.cancelGeneration();
+    m_window.portalParent([this, request, title = std::move(title), types = std::move(types), maximum, multiple,
+                           maximumFiles, maximumBytes, generation](std::string parentWindow) mutable {
+      if (m_filePicker.cancelGeneration() != generation)
+        return;
+      m_filePicker.open(
+          request, std::move(title), std::move(types), maximum, multiple, maximumFiles, maximumBytes,
+          std::move(parentWindow)
+      );
+    });
+  }
+  void ClientApplication::saveFileChooser(
+      std::uint64_t request, std::string name, std::string mime, std::vector<std::uint8_t> bytes
+  ) {
+    m_filePicker.cancel();
+    const auto generation = m_filePicker.cancelGeneration();
+    m_window.portalParent([this, request, name = std::move(name), mime = std::move(mime), bytes = std::move(bytes),
+                           generation](std::string parentWindow) mutable {
+      if (m_filePicker.cancelGeneration() != generation)
+        return;
+      m_filePicker.save(request, std::move(name), std::move(mime), std::move(bytes), std::move(parentWindow));
+    });
+  }
   std::string ClientApplication::serverSettingsScope() const {
     if (!m_serverSettings.open)
       return {};
@@ -169,7 +197,7 @@ namespace app {
       maximum = 512 * 1024;
     }
     m_serverSettings.error.clear();
-    m_filePicker.open(
+    openFileChooser(
         ++m_serverUploadSerial, "Choose a server upload", std::move(types), maximum,
         m_serverSettings.page == "emoji" && m_serverSettings.creating && field == "image"
     );

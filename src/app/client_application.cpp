@@ -476,7 +476,11 @@ namespace app {
     };
     m_window.focusChanged = [this](bool focused) { windowFocusChanged(focused); };
     m_window.animate = [this] {
-      const bool active = m_scrolling.tick();
+      const auto now = ScrollMotion::Clock::now();
+      bool active = m_scrolling.tick(now);
+      if (const auto composer = m_inputs.find("composer");
+          composer != m_inputs.end() && composer->second->parent() && composer->second->enabled())
+        active |= composer->second->tickTextScroll(now);
       if (m_preferences.reducedMotion || settingsVisible() || (!m_demo && !m_window.active()))
         m_folderMotion.finish();
       const bool railDrag = tickRailDrag();
@@ -861,6 +865,24 @@ namespace app {
         scroll(m_loginScroll, delta);
         m_window.invalidate();
         return;
+      }
+      const float sceneY = m_pointerY + m_window.titlebarHeight() - layout::Window::titlebarHeight;
+      if (const auto composer = m_inputs.find("composer"); composer != m_inputs.end()
+          && composer->second->parent()
+          && composer->second->containsScenePoint(m_pointerX, sceneY)) {
+        for (const Node* node = m_controlInput.inputAreaAt(m_pointerX, sceneY); node; node = node->parent()) {
+          if (node != composer->second)
+            continue;
+          const bool precise = m_window.preciseScroll();
+          const float detents = m_window.scrollWheelDetents();
+          const float amount = precise ? delta : detents != 0.0F ? detents : delta / Style::scrollWheelStep;
+          const bool animate = !precise && m_animateWheel && !m_preferences.reducedMotion;
+          if (composer->second->scrollText(amount, !precise, animate)) {
+            m_window.invalidate();
+            return;
+          }
+          break;
+        }
       }
       if (!m_attachments[m_channelId].empty()
           && m_pointerX >= m_attachmentX
@@ -1966,8 +1988,9 @@ namespace app {
         auto displayOffsets = m_draftOffsets;
         for (auto& byte : displayOffsets)
           byte = draftPresentation.displayOffset(byte);
+        const float wrapWidth = writeRestriction.empty() ? m_draftWidth - Input::textScrollbarGutter : m_draftWidth;
         m_window.target().renderer().measureTextCursorStopsWrapped(
-            composerPreviewMarkup(draft, draftPresentation), Style::fontSizeBody, displayOffsets, m_draftWidth,
+            composerPreviewMarkup(draft, draftPresentation), Style::fontSizeBody, displayOffsets, wrapWidth,
             m_draftStops, FontWeight::Normal, true
         );
         float fullDraftHeight = m_draftStops.empty()

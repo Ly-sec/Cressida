@@ -440,7 +440,7 @@ namespace app {
       InputArea::PointerData event;
       event.axisSource = axisSource;
       event.axisValue = axisValue;
-      event.axisLines = axisValue120 ? axisValue120 / 120.0F : float(axisDiscrete);
+      event.axisLines = owner.scrollWheelDetents();
       if (state && xkb_state_mod_name_is_active(state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0 && owner.zoom)
         owner.zoom(axisValue != 0 ? axisValue : event.axisLines);
       else if (owner.scroll)
@@ -1311,6 +1311,9 @@ namespace app {
   }
   bool Window::preciseScroll() const {
     return m->axisSource == WL_POINTER_AXIS_SOURCE_FINGER || m->axisSource == WL_POINTER_AXIS_SOURCE_CONTINUOUS;
+  }
+  float Window::scrollWheelDetents() const {
+    return m->axisValue120 ? m->axisValue120 / 120.0F : static_cast<float>(m->axisDiscrete);
   }
   bool Window::maximized() const { return m->maximized; }
   bool Window::fullscreen() const { return m->fullscreen; }

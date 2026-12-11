@@ -17,6 +17,7 @@
 #include "render/scene/rect_node.h"
 #include "render/text/glyph_registry.h"
 #include "ui/controls/label.h"
+#include "ui/controls/scrollbar.h"
 #include "ui/palette.h"
 #include "ui/style.h"
 #include "wayland/text_input_service.h"
@@ -26,6 +27,7 @@
 #include <cctype>
 #include <cmath>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -209,7 +211,8 @@ Input::Input() {
       if (alive.expired() || m_inputArea == nullptr || !m_inputArea->focused()) {
         return;
       }
-      requestCaretUpdate();
+      if (!m_textScrolledManually)
+        requestCaretUpdate();
     });
     if (m_onFocusGain) {
       m_onFocusGain();
@@ -535,6 +538,8 @@ void Input::setMultiline(bool enabled) {
     }
   }
   if (!enabled) {
+    if (m_textScrollbar)
+      m_textViewport->setTextPixelSnap(true);
     syncSelectionLineRects(0);
     if (m_selectionRect != nullptr) {
       m_selectionRect->setVisible(false);
@@ -935,6 +940,8 @@ void Input::textInputDeactivated(TextInputService& service) {
 
 void Input::markTextContentChanged() {
   m_textMetricsDirty = true;
+  m_textScrolledManually = false;
+  m_textScrollAnimation.stop(m_scrollOffsetY);
   markLayoutDirty();
 }
 
@@ -1100,6 +1107,8 @@ void Input::syncLabelScrollPosition() {
     return;
   }
   if (m_multiline) {
+    if (m_textScrollbar)
+      m_textViewport->setTextScrollOffset(-m_scrollOffsetY);
     m_label->setPosition(0.0F, m_cachedLabelY - m_scrollOffsetY);
     return;
   }
@@ -1130,14 +1139,15 @@ void Input::doLayout(Renderer& renderer) {
   rebuildCursorStops(renderer);
   recomputeContentLeadSlack(renderer, w, showClearButton);
 
-  if (m_inputArea != nullptr && m_inputArea->focused()) {
-    if (m_multiline) {
+  const bool focused = m_inputArea != nullptr && m_inputArea->focused();
+  if (m_multiline) {
+    if (focused && !m_textScrolledManually) {
       ensureCursorVisibleY();
     } else {
-      ensureCursorVisible();
+      clampScrollOffsetY();
     }
-  } else if (m_multiline) {
-    clampScrollOffsetY();
+  } else if (focused) {
+    ensureCursorVisible();
   } else {
     m_scrollOffset = 0.0F;
   }
@@ -1186,10 +1196,13 @@ void Input::doLayout(Renderer& renderer) {
 
   if (m_textViewport != nullptr) {
     const float textInset = m_horizontalPadding + Style::inputTextInnerInset;
-    const float rightInset = showClearButton ? clearButtonTextReserveWidth() : textInset;
-    const float viewportW = std::max(0.0F, w - textInset - rightInset);
     m_textViewport->setPosition(textInset, 0.0F);
-    m_textViewport->setSize(viewportW, h);
+    m_textViewport->setSize(textViewportWidth(), h);
+  }
+  if (m_textScrollbar) {
+    const float thickness = m_textScrollbar->reservedThickness();
+    m_textScrollbar->setPosition(w - thickness - Style::spaceXs, kMultilinePadV);
+    m_textScrollbar->setFrameSize(thickness, textViewportHeight());
   }
 
   m_inputArea->setPosition(0.0F, 0.0F);
@@ -1842,11 +1855,94 @@ void Input::updateDisplayText() {
 
 void Input::requestCaretUpdate() {
   if (m_multiline) {
+    m_textScrolledManually = false;
+    m_textScrollAnimation.stop(m_scrollOffsetY);
     ensureCursorVisibleY();
   }
   updateInteractiveGeometry();
   updateCursorVisibility();
   markPaintDirty();
+}
+
+void Input::enableTextScrollbar() {
+  if (m_textScrollbar)
+    return;
+  auto scrollbar = std::make_unique<Scrollbar>();
+  scrollbar->setVisible(false);
+  scrollbar->setOnScrollChanged([this](float offset) { setTextScrollOffset(offset); });
+  m_textScrollbar = static_cast<Scrollbar*>(addChild(std::move(scrollbar)));
+}
+
+void Input::scrollTextToStart() { setTextScrollOffset(0.0F); }
+
+bool Input::scrollText(float delta, bool byLine, bool animate) {
+  const float maximum = contentTextHeight() - textViewportHeight();
+  if (!m_textScrollbar || !m_enabled || !m_multiline || !std::isfinite(delta) || delta == 0.0F || maximum <= 0.0F)
+    return false;
+  if (!byLine) {
+    setTextScrollOffset(m_scrollOffsetY + delta);
+    return true;
+  }
+
+  // A compositor can scale a hardware notch to less than one reported detent.
+  const float lines = std::max(1.0F, std::round(std::abs(delta)));
+  const bool down = delta > 0.0F;
+  const float pending = m_textScrollAnimation.target();
+  const bool continuing = animate && m_textScrollAnimation.active() && (pending - m_scrollOffsetY) * delta > 0.0F;
+  const float base = continuing ? pending : m_scrollOffsetY;
+  float offset = base;
+  for (float remaining = lines; remaining >= 1.0F; remaining -= 1.0F) {
+    if (down) {
+      const auto row = std::ranges::upper_bound(m_stopRect, offset + kLineYEpsilon, {}, &TextCursorStop::y);
+      if (row == m_stopRect.end())
+        break;
+      offset = row->y;
+      if (offset >= maximum)
+        break;
+    } else {
+      const auto row = std::ranges::lower_bound(m_stopRect, offset - kLineYEpsilon, {}, &TextCursorStop::y);
+      if (row == m_stopRect.begin())
+        break;
+      offset = std::prev(row)->y;
+    }
+  }
+  offset = std::clamp(offset, 0.0F, maximum);
+  if (animate) {
+    if (offset != base) {
+      m_textScrolledManually = true;
+      m_textScrollAnimation.limit(m_scrollOffsetY, maximum);
+      m_textScrollAnimation.scroll(m_scrollOffsetY, offset - base, false);
+    } else if (!continuing) {
+      m_textScrollAnimation.stop(m_scrollOffsetY);
+    }
+  } else {
+    setTextScrollOffset(offset);
+  }
+  return true;
+}
+
+bool Input::tickTextScroll(ScrollAnimation::Clock::time_point now) {
+  if (!m_textScrollAnimation.active())
+    return false;
+  const float previous = m_scrollOffsetY;
+  const bool active = m_textScrollAnimation.tick(m_scrollOffsetY, now);
+  if (m_scrollOffsetY != previous) {
+    updateInteractiveGeometry();
+    markPaintDirty();
+  }
+  return active;
+}
+
+void Input::setTextScrollOffset(float offset) {
+  const float previous = m_scrollOffsetY;
+  m_textScrolledManually = true;
+  m_scrollOffsetY = offset;
+  clampScrollOffsetY();
+  m_textScrollAnimation.stop(m_scrollOffsetY);
+  if (m_scrollOffsetY != previous) {
+    updateInteractiveGeometry();
+    markPaintDirty();
+  }
 }
 
 bool Input::isReadOnlyVisual() const noexcept {
@@ -1903,6 +1999,10 @@ void Input::updateInteractiveGeometry() {
 
     m_selectionRect->setVisible(false);
     updateMultilineSelection();
+    if (m_textScrollbar) {
+      m_textScrollbar->update(textViewportHeight(), contentTextHeight(), m_scrollOffsetY);
+      m_textScrollbar->setVisible(m_enabled && m_textScrollbar->visible());
+    }
     return;
   }
 
@@ -2049,7 +2149,10 @@ void Input::ensureCursorVisibleY() {
 
 void Input::clampScrollOffsetY() {
   const float maxOffset = std::max(0.0F, contentTextHeight() - textViewportHeight());
-  m_scrollOffsetY = std::clamp(m_scrollOffsetY, 0.0F, maxOffset);
+  if (m_textScrollbar)
+    m_textScrollAnimation.limit(m_scrollOffsetY, maxOffset);
+  else
+    m_scrollOffsetY = std::clamp(m_scrollOffsetY, 0.0F, maxOffset);
 }
 
 void Input::clampEditState() {
@@ -2381,7 +2484,8 @@ float Input::textViewportWidth() const noexcept {
   const float w = width() > 0.0F ? width() : kMinWidth;
   const float textInset = m_horizontalPadding + Style::inputTextInnerInset;
   const float rightInset = clearButtonVisible() ? clearButtonTextReserveWidth() : textInset;
-  return std::max(0.0F, w - textInset - rightInset);
+  const float gutter = m_enabled && m_multiline && m_textScrollbar ? textScrollbarGutter : 0.0F;
+  return std::max(0.0F, w - textInset - rightInset - gutter);
 }
 
 bool Input::clearButtonVisible() const noexcept { return m_clearButtonEnabled && !m_value.empty() && !m_multiline; }

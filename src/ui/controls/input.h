@@ -3,6 +3,7 @@
 #include "core/timer_manager.h"
 #include "render/core/renderer.h"
 #include "render/scene/node.h"
+#include "ui/scroll_animation.h"
 #include "ui/signal.h"
 #include "ui/style.h"
 #include "ui/text_input_client.h"
@@ -24,6 +25,7 @@ class InputArea;
 class Label;
 class RectNode;
 class ImageNode;
+class Scrollbar;
 
 class Input : public Node, public TextInputClient {
 public:
@@ -81,6 +83,12 @@ public:
   void selectAll();
   void moveCaretLeft(bool shift = false);
   void moveCaretRight(bool shift = false);
+  static constexpr float textScrollbarGutter = Style::scrollbarHoverWidth;
+  void enableTextScrollbar();
+  void scrollTextToStart();
+  // Scroll by pixels or visual lines without moving the caret.
+  bool scrollText(float delta, bool byLine = false, bool animate = false);
+  bool tickTextScroll(ScrollAnimation::Clock::time_point now = ScrollAnimation::Clock::now());
 
   // Set once at application startup; all Input instances use this for Ctrl+C/X/V.
   static void setTextClipboard(TextClipboard* clipboard) noexcept;
@@ -186,6 +194,7 @@ private:
   [[nodiscard]] float currentLineHeight() const noexcept;
   void ensureCursorVisibleY();
   void clampScrollOffsetY();
+  void setTextScrollOffset(float offset);
   void updateMultilineSelection();
   void syncSelectionLineRects(std::size_t count);
 
@@ -213,6 +222,7 @@ private:
   InputArea* m_inputArea = nullptr;
   InputArea* m_clearButtonArea = nullptr;
   GlyphNode* m_clearButtonGlyph = nullptr;
+  Scrollbar* m_textScrollbar = nullptr;
 
   std::string m_value;
   TextPresenter m_textPresenter;
@@ -246,6 +256,8 @@ private:
   std::vector<RectNode*> m_selectionLineRects;
   float m_scrollOffset = 0.0F;
   float m_scrollOffsetY = 0.0F;
+  ScrollAnimation m_textScrollAnimation;
+  bool m_textScrolledManually = false;
   // Sticky caret column for Up/Down runs; negative = unset.
   float m_goalCaretX = -1.0F;
   bool m_cursorBlinkVisible = true;

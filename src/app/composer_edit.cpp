@@ -5,8 +5,10 @@
 #include "render/scene/input_area.h"
 #include "ui/controls/button.h"
 #include "ui/controls/input.h"
+#include "ui/controls/scrollbar.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <linux/input-event-codes.h>
 #include <stdexcept>
@@ -522,6 +524,12 @@ namespace app {
     const std::string preview = "__under__ **bold** _italic_ ~~strike~~ ||spoiler|| `code` <#102> 👋";
     const std::string quotedPreview =
         "> **quoted** with `code`\n> a second line that can wrap naturally in a narrow composer";
+    const auto draftScrollbar = [](const Input& input) {
+      for (const auto& child : input.children())
+        if (const auto* bar = dynamic_cast<const Scrollbar*>(child.get()))
+          return bar;
+      return static_cast<const Scrollbar*>(nullptr);
+    };
     switch (m_demoInteractionStep++) {
     case 0:
       focusControl("composer");
@@ -773,7 +781,7 @@ namespace app {
       );
       cancelMessageEdit();
       break;
-    case 30:
+    case 30: {
       require(
           m_drafts.at(m_channelId) == quotedPreview && !m_messageEdit,
           "Closing the styled editor preserves the separate quoted draft"
@@ -825,9 +833,91 @@ namespace app {
                   == api::emojiImageLink(*animated),
           "Animated shortcodes retain the existing explicit image-link fallback at send time"
       );
-      std::clog << "Offline composer formatting, preview, quotes, emoji shortcodes, undo, clipboard and composition "
-                   "replay passed\n";
+      m_preferences.reducedMotion = false;
+      m_inputs.at("composer")->selectAll();
+      pasteControl("composer", "One\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine\nTen\nEleven\nTwelve");
       break;
+    }
+    case 31: {
+      auto* input = m_inputs.at("composer");
+      const auto* bar = draftScrollbar(*input);
+      require(bar && bar->visible() && bar->thumbTravel() > 0.0F, "An overflowing draft shows its scrollbar");
+      float left, top, right, bottom;
+      Node::transformedBounds(input, left, top, right, bottom);
+      const auto initial = input->textInputState();
+      require(initial.cursorRectY > bottom, "A pasted long draft opens at the start with its caret still at the end");
+      const float historyTarget = m_scrolling.target(m_messageScroll);
+      m_window.motion((left + right) / 2, (top + bottom) / 2);
+      m_window.scroll(-Style::scrollWheelStep);
+      require(input->textInputState().cursorRectY == initial.cursorRectY, "The pasted draft starts at the top limit");
+      const float scaledNotch = Style::scrollWheelStep / 6;
+      m_window.scroll(scaledNotch);
+      const auto now = ScrollAnimation::Clock::now();
+      input->tickTextScroll(now + std::chrono::milliseconds(30));
+      const auto during = input->textInputState().cursorRectY;
+      input->tickTextScroll(now + std::chrono::seconds(1));
+      const auto down = input->textInputState();
+      require(
+          initial.cursorRectY > during && during > down.cursorRectY,
+          "A single scaled wheel event starts smooth motion immediately"
+      );
+      const float lineHeight = m_window.target().renderer().fontRowExtent(Style::fontSizeBody);
+      require(
+          std::abs(static_cast<float>(initial.cursorRectY - down.cursorRectY) - lineHeight) <= 1.0F
+              && down.cursor == initial.cursor
+              && m_scrolling.target(m_messageScroll) == historyTarget,
+          "One wheel notch scrolls one draft line without moving the caret or chat history"
+      );
+      m_window.scroll(-scaledNotch);
+      input->tickTextScroll(ScrollAnimation::Clock::now() + std::chrono::seconds(1));
+      require(input->textInputState().cursorRectY == initial.cursorRectY, "One notch up returns to the first line");
+      m_window.scroll(scaledNotch);
+      input->tickTextScroll(ScrollAnimation::Clock::now() + std::chrono::seconds(1));
+      break;
+    }
+    case 32: {
+      auto* input = m_inputs.at("composer");
+      float left, top, right, bottom;
+      Node::transformedBounds(input, left, top, right, bottom);
+      const auto down = input->textInputState().cursorRectY;
+      m_preferences.reducedMotion = true;
+      m_window.scroll(-Style::scrollWheelStep);
+      require(
+          down > bottom && input->textInputState().cursorRectY > down,
+          "The draft holds its position across a redraw and scrolls directly with reduced motion enabled"
+      );
+      pasteControl("composer", "!");
+      break;
+    }
+    case 33: {
+      const auto* input = m_inputs.at("composer");
+      float left, top, right, bottom;
+      Node::transformedBounds(input, left, top, right, bottom);
+      const auto caret = input->textInputState();
+      require(
+          caret.cursorRectY >= top && caret.cursorRectY < bottom && input->value().ends_with("Twelve!"),
+          "Editing a scrolled draft brings its caret into view"
+      );
+      const auto* bar = draftScrollbar(*input);
+      require(bar && bar->visible(), "The scrollbar stays available as the caret moves");
+      Node::transformedBounds(bar, left, top, right, bottom);
+      const float thumbX = (left + right) / 2;
+      const float thumbY = bottom - Style::spaceSm;
+      m_window.motion(thumbX, thumbY);
+      m_window.click(thumbX, thumbY, BTN_LEFT);
+      m_window.motion(thumbX, top);
+      m_window.released();
+      require(input->textInputState().cursorRectY > bottom, "Dragging the scrollbar reveals the start of the draft");
+      m_inputs.at("composer")->selectAll();
+      pasteControl("composer", "Short");
+      break;
+    }
+    case 34: {
+      const auto* bar = draftScrollbar(*m_inputs.at("composer"));
+      require(bar && !bar->visible(), "The scrollbar disappears when the draft fits");
+      std::clog << "Offline composer editing, formatting, scrolling and composition replay passed\n";
+      break;
+    }
     }
     m_window.invalidate();
   }

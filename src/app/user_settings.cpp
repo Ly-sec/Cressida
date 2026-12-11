@@ -1716,7 +1716,9 @@ namespace app {
             {"previous_server", "Previous server"},
             {"zoom_in", "Zoom in"},
             {"zoom_out", "Zoom out"},
-            {"zoom_reset", "Reset zoom"}}) {
+            {"zoom_reset", "Reset zoom"},
+            {"close_window", "Close window"},
+            {"quit", "Quit Cressida"}}) {
         const bool capturing = m_shortcutCapture == id;
         const auto item =
             row(title,

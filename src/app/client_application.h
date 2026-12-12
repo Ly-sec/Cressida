@@ -48,7 +48,6 @@
 #include "capture/screen.h"
 #include "core/timer_manager.h"
 #include "media/video_player.h"
-#include "render/backend/gles_framebuffer.h"
 #include "render/core/color.h"
 #include "render/core/texture_handle.h"
 #include "render/scene/image_node.h"
@@ -62,7 +61,6 @@
 #include "voice/message_recorder.h"
 #include "voice/video_codec.h"
 
-#include <EGL/egl.h>
 #include <chrono>
 #include <map>
 #include <set>
@@ -1360,8 +1358,8 @@ namespace app {
     media::VideoPlayer m_soundPreview;
     std::string m_soundPreviewSource;
     bool m_soundPlayRequested = false;
-    EGLContext m_videoContext = EGL_NO_CONTEXT;
-    GlesFramebuffer m_videoTarget;
+    TextureHandle m_videoTexture;
+    std::shared_ptr<const media::VideoFrame> m_videoTextureFrame;
     std::string m_videoSource;
     bool m_videoExpanded = false, m_videoVisible = false, m_videoWasPlaying = false, m_videoPlayRequested = false;
     bool m_videoPreviousFullscreen = false, m_videoFullscreen = false;

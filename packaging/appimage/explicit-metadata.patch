@@ -1,0 +1,320 @@
+--- a/src/appimagetool/appimagetool.go
++++ b/src/appimagetool/appimagetool.go
+@@ -138,6 +138,12 @@
+ 	return version, gitRoot
+ }
+ 
++// AppImageMetadataOptions selects explicitly managed release metadata.
++type AppImageMetadataOptions struct {
++	Unsigned        bool
++	ExternalUpdates bool
++}
++
+ // GenerateAppImage converts an AppDir into an AppImage
+ func GenerateAppImage(
+ 	appdir string,
+@@ -148,7 +154,18 @@
+ 	checkAppStreamMetadata bool,
+ 	updateInformation string,
+ 	source string,
++	metadataOptions ...AppImageMetadataOptions,
+ ) {
++	var metadata AppImageMetadataOptions
++	if len(metadataOptions) > 0 {
++		metadata = metadataOptions[0]
++	}
++	if metadata.ExternalUpdates {
++		if updateInformation != "" {
++			log.Fatal("External updates cannot be combined with embedded update information")
++		}
++		generateUpdateInformation = false
++	}
+ 
+ 	// does the file exist? if not early-exit
+ 	if !helpers.CheckIfFileOrFolderExists(appdir) {
+@@ -587,62 +604,71 @@
+ 		Technically it may not make so much sense
+ 	*/
+ 
+-	// The actual signing
+-
+-	// Decrypt the private key which we need for signing
+-	if helpers.CheckIfFileExists(helpers.EncPrivkeyFileName) == true {
+-		_, ok := os.LookupEnv(helpers.EnvSuperSecret)
+-		if ok != true {
+-			fmt.Println("Environment variable", helpers.EnvSuperSecret, "not present, cannot sign")
+-			os.Exit(1)
+-		}
+-
+-		fmt.Println("Attempting to decrypt the private key...")
+-		// TODO: Replace with native Go code in ossl.go
+-		superSecret := os.Getenv(helpers.EnvSuperSecret)
+-		if superSecret == "" {
+-			fmt.Println("Could not get secure environment variable $" + helpers.EnvSuperSecret + ", exiting")
+-			os.Exit(1)
+-		}
+-		// Note: 06065064:digital envelope routines:EVP_DecryptFinal_ex:bad decrypt:evp_enc.c:539
+-		// OpenSSL 1.1.0 changed from MD5 to SHA-256; they broke stuff (again). Adding '-md sha256' seems to solve it
+-		// TODO: Replace OpenSSL call with native Go code
+-		// https://stackoverflow.com/a/43847627
+-		cmd := "openssl aes-256-cbc -pass pass:" + superSecret + " -in " + helpers.EncPrivkeyFileName + " -out " + helpers.PrivkeyFileName + " -d -a -md sha256"
+-		err = helpers.RunCmdStringTransparently(cmd)
++	if metadata.Unsigned {
++		fmt.Println("Creating an unsigned AppImage.")
++	} else {
++		// The actual signing
++
++		// Decrypt the private key which we need for signing
++		if helpers.CheckIfFileExists(helpers.EncPrivkeyFileName) == true {
++			_, ok := os.LookupEnv(helpers.EnvSuperSecret)
++			if ok != true {
++				fmt.Println("Environment variable", helpers.EnvSuperSecret, "not present, cannot sign")
++				os.Exit(1)
++			}
++
++			fmt.Println("Attempting to decrypt the private key...")
++			// TODO: Replace with native Go code in ossl.go
++			superSecret := os.Getenv(helpers.EnvSuperSecret)
++			if superSecret == "" {
++				fmt.Println("Could not get secure environment variable $" + helpers.EnvSuperSecret + ", exiting")
++				os.Exit(1)
++			}
++			// Note: 06065064:digital envelope routines:EVP_DecryptFinal_ex:bad decrypt:evp_enc.c:539
++			// OpenSSL 1.1.0 changed from MD5 to SHA-256; they broke stuff (again). Adding '-md sha256' seems to solve it
++			// TODO: Replace OpenSSL call with native Go code
++			// https://stackoverflow.com/a/43847627
++			cmd := "openssl aes-256-cbc -pass pass:" + superSecret + " -in " + helpers.EncPrivkeyFileName + " -out " + helpers.PrivkeyFileName + " -d -a -md sha256"
++			err = helpers.RunCmdStringTransparently(cmd)
++			if err != nil {
++				fmt.Println("Could not decrypt the private key using the password in $" + helpers.EnvSuperSecret + ", exiting")
++				os.Exit(1)
++			}
++		}
++
++		// Sign the AppImage
++		if helpers.CheckIfFileExists(helpers.PrivkeyFileName) == true {
++			fmt.Println("Attempting to sign the AppImage...")
++			err = helpers.SignAppImage(target, digest)
++			if err != nil {
++				helpers.PrintError("SignAppImage", err)
++				_ = os.Remove(helpers.PrivkeyFileName)
++				os.Exit(1)
++			}
++			_ = os.Remove(helpers.PrivkeyFileName)
++		}
++
++		// Embed public key into '.sig_key' section if it exists
++		buf, err := os.ReadFile(gitRoot + "/" + helpers.PubkeyFileName)
+ 		if err != nil {
+-			fmt.Println("Could not decrypt the private key using the password in $" + helpers.EnvSuperSecret + ", exiting")
+-			os.Exit(1)
+-		}
+-	}
+-
+-	// Sign the AppImage
+-	if helpers.CheckIfFileExists(helpers.PrivkeyFileName) == true {
+-		fmt.Println("Attempting to sign the AppImage...")
+-		err = helpers.SignAppImage(target, digest)
+-		if err != nil {
+-			helpers.PrintError("SignAppImage", err)
+-			_ = os.Remove(helpers.PrivkeyFileName)
+-			os.Exit(1)
+-		}
+-		_ = os.Remove(helpers.PrivkeyFileName)
+-	}
+-
+-	// Embed public key into '.sig_key' section if it exists
+-	buf, err := os.ReadFile(gitRoot + "/" + helpers.PubkeyFileName)
+-	if err != nil {
+-		fmt.Println("Could not read "+gitRoot+"/"+helpers.PubkeyFileName+":", err)
+-	} else {
+-		err = helpers.EmbedStringInSegment(target, ".sig_key", string(buf))
+-		if err != nil {
+-			helpers.PrintError("EmbedStringInSegment", err)
+-			os.Exit(1)
++			fmt.Println("Could not read "+gitRoot+"/"+helpers.PubkeyFileName+":", err)
++		} else {
++			err = helpers.EmbedStringInSegment(target, ".sig_key", string(buf))
++			if err != nil {
++				helpers.PrintError("EmbedStringInSegment", err)
++				os.Exit(1)
++			}
+ 		}
+ 	}
+ 
+ 	// No updateinformation was provided nor calculated, so the following steps make no sense.
+ 	// Hence we print an information message and exit.
+ 	if updateinformation == "" {
++		if metadata.ExternalUpdates {
++			fmt.Println("Success: AppImage created with externally managed updates.")
++			fmt.Println("AppImage created at:", target)
++			return
++		}
+ 		fmt.Println("Almost a success")
+ 		fmt.Println("")
+ 		fmt.Println("The AppImage was created, but is lacking update information.")
+--- a/src/appimagetool/cli.go
++++ b/src/appimagetool/cli.go
+@@ -173,6 +173,10 @@
+ 			true,
+ 			"",
+ 			"appimagetool",
++			AppImageMetadataOptions{
++				Unsigned:        c.Bool("unsigned"),
++				ExternalUpdates: c.Bool("external-updates"),
++			},
+ 		)
+ 	} else {
+ 		// TODO: If it is a file, then check if it is an AppImage and if yes, extract it
+@@ -265,6 +269,14 @@
+ 	// define flags, such as --libapprun_hooks, --standalone here ...
+ 	app.Flags = []cli.Flag{
+ 		&cli.BoolFlag{
++			Name:  "unsigned",
++			Usage: "Create an unsigned AppImage without reading signing keys",
++		},
++		&cli.BoolFlag{
++			Name:  "external-updates",
++			Usage: "Leave update information to an external updater",
++		},
++		&cli.BoolFlag{
+ 			Name:    "libapprun_hooks",
+ 			Aliases: []string{"l"},
+ 			Usage:   "Use libapprun_hooks",
+--- /dev/null
++++ b/src/appimagetool/metadata_test.go
+@@ -0,0 +1,134 @@
++package main
++
++import (
++	"context"
++	"fmt"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/probonopd/go-appimage/internal/helpers"
++)
++
++func TestAppImageMetadataHelper(t *testing.T) {
++	mode := os.Getenv("CRESSIDA_METADATA_TEST_MODE")
++	if mode == "" {
++		return
++	}
++	if os.Getenv("CRESSIDA_METADATA_TEST_PEER") == "1" {
++		if mode == "squashfs-error" {
++			fmt.Fprintln(os.Stderr, "Synthetic squashfs creation failure")
++			os.Exit(23)
++		}
++		for i, arg := range os.Args {
++			if arg == "--" && i+2 < len(os.Args) {
++				info, err := os.Stat(os.Getenv("CRESSIDA_APPIMAGE_TEST_RUNTIME"))
++				if err != nil {
++					t.Fatal(err)
++				}
++				file, err := os.Create(os.Args[i+2])
++				if err != nil {
++					t.Fatal(err)
++				}
++				defer file.Close()
++				const fixturePayloadBytes = 128
++				if err := file.Truncate(info.Size() + fixturePayloadBytes); err != nil {
++					t.Fatal(err)
++				}
++				return
++			}
++		}
++		t.Fatal("Missing squashfs peer arguments")
++	}
++	external := true
++	update := ""
++	if mode == "conflict" {
++		update = "zsync|https://example.test/fixture.zsync"
++	}
++	GenerateAppImage("AppDir", "", true, os.Getenv("CRESSIDA_APPIMAGE_TEST_RUNTIME"), "zstd", true, update,
++		"appimagetool", AppImageMetadataOptions{Unsigned: external, ExternalUpdates: external})
++}
++
++func TestAppImageMetadata(t *testing.T) {
++	runtimeFile := os.Getenv("CRESSIDA_APPIMAGE_TEST_RUNTIME")
++	if runtimeFile == "" {
++		t.Fatal("Set CRESSIDA_APPIMAGE_TEST_RUNTIME to the verified bootstrap runtime")
++	}
++	binary, err := os.Executable()
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, mode := range []string{"external", "missing-apprun", "squashfs-error", "conflict"} {
++		t.Run(mode, func(t *testing.T) {
++			root := t.TempDir()
++			write := func(name, content string) {
++				path := filepath.Join(root, name)
++				if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
++					t.Fatal(err)
++				}
++				if err := os.WriteFile(path, []byte(content), 0700); err != nil {
++					t.Fatal(err)
++				}
++			}
++			write("AppDir/fixture.desktop", "[Desktop Entry]\nType=Application\nName=CressidaMetadataFixture\nExec=fixture\nIcon=fixture\nCategories=Utility;\n")
++			write("AppDir/fixture.png", "Synthetic icon")
++			if mode != "missing-apprun" {
++				write("AppDir/AppRun", "#!/bin/sh\nexit 0\n")
++			}
++			write("bin/desktop-file-validate", "#!/bin/sh\nexit 0\n")
++			write("bin/mksquashfs", "#!/bin/sh\nexport CRESSIDA_METADATA_TEST_PEER=1\nexec \"$CRESSIDA_METADATA_TEST_BINARY\" -test.run=^TestAppImageMetadataHelper$ -- \"$@\"\n")
++			if mode == "external" {
++				write(helpers.PrivkeyFileName, "Synthetic private key that must remain unread")
++				write(helpers.EncPrivkeyFileName, "Synthetic encrypted key that must remain unread")
++				if err := os.Mkdir(filepath.Join(root, helpers.PubkeyFileName), 0700); err != nil {
++					t.Fatal(err)
++				}
++			}
++			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
++			defer cancel()
++			cmd := exec.CommandContext(ctx, binary, "-test.run=^TestAppImageMetadataHelper$")
++			cmd.Dir = root
++			for _, entry := range os.Environ() {
++				name := strings.SplitN(entry, "=", 2)[0]
++				if name != "PATH" && name != "VERSION" && name != "ARCH" && !strings.HasPrefix(name, "GITHUB_") &&
++					!strings.HasPrefix(name, "TRAVIS_") && !strings.HasPrefix(name, "CRESSIDA_METADATA_TEST_") {
++					cmd.Env = append(cmd.Env, entry)
++				}
++			}
++			cmd.Env = append(cmd.Env, "CRESSIDA_METADATA_TEST_MODE="+mode, "CRESSIDA_METADATA_TEST_BINARY="+binary,
++				"PATH="+filepath.Join(root, "bin")+":"+os.Getenv("PATH"), "VERSION=1.0", "ARCH=fixture")
++			if mode == "external" {
++				cmd.Env = append(cmd.Env, "GITHUB_REPOSITORY=fixture/external", "GITHUB_REF=refs/tags/v1.0")
++			}
++			output, err := cmd.CombinedOutput()
++			text := string(output)
++			success := mode == "external"
++			if (err == nil) != success {
++				t.Fatalf("Unexpected result: %v\n%s", err, output)
++			}
++			if mode == "external" {
++				if !strings.Contains(text, "Success: AppImage created with externally managed updates.") ||
++					strings.Contains(text, "Almost a success") || strings.Contains(text, "Could not read") ||
++					strings.Contains(text, "Attempting to") || strings.Contains(text, "Calculated updateinformation") {
++					t.Fatalf("Unexpected external metadata diagnostics:\n%s", output)
++				}
++				for _, name := range []string{helpers.PrivkeyFileName, helpers.EncPrivkeyFileName, helpers.PubkeyFileName} {
++					if _, err := os.Stat(filepath.Join(root, name)); err != nil {
++						t.Fatalf("Unsigned packaging modified %s: %v", name, err)
++					}
++				}
++				if _, err := os.Stat(filepath.Join(root, "CressidaMetadataFixture-1.0-fixture.AppImage.zsync")); !os.IsNotExist(err) {
++					t.Fatal("External updates generated a zsync file")
++				}
++			} else {
++				want := map[string]string{"missing-apprun": "AppRun is missing", "squashfs-error": "Synthetic squashfs creation failure", "conflict": "External updates cannot be combined"}[mode]
++				if !strings.Contains(text, want) || strings.Contains(text, "Success:") {
++					t.Fatalf("Packaging failure was hidden:\n%s", output)
++				}
++			}
++		})
++	}
++}

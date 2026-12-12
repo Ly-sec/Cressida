@@ -91,11 +91,10 @@ leave it disabled. These options do not change ordinary voice behavior.
 | libcurl | `libcurl >= 8.16`, with HTTPS, `ws` and `wss` enabled | REST and Gateway connections |
 | libsecret | `libsecret-1` | Secret Service credentials |
 | MD4C | `md4c` | Markdown parsing |
-| FFmpeg libraries | `libavformat`, `libavcodec`, `libavutil`, `libswscale` | Media decoding, stream encoding and voice-message Ogg muxing |
+| FFmpeg 6.1 or later | `libavformat`, `libavcodec`, `libavutil`, `libavfilter`, `libswscale` | Native playback, stream encoding and voice-message Ogg muxing |
 | Opus | `opus` | Voice audio and direct voice-message encoding |
-| PulseAudio client | `libpulse` | Voice devices, microphone recordings and application audio capture |
+| PulseAudio client | `libpulse` | Native audio playback, voice devices, microphone recordings and application audio capture |
 | PipeWire client | `libpipewire-0.3` | Consented screen and window capture |
-| libmpv | `mpv >= 2.3` pkg-config API version | Embedded native video and audio playback |
 | rlottie | `rlottie` | Animated stickers |
 | stb headers | `stb_image_resize2.h` and `stb_image_write.h` | Image resizing and encoding |
 | POSIX threads | Compiler / libc thread support | Background workers |
@@ -114,9 +113,8 @@ revision `f1c79c02822848a9bed4315b12c8c8f3761e1296`; use that revision as a
 reference if your distribution's headers are too old. The source tree does not
 download dependencies during configuration.
 
-**libmpv:** `>= 2.3` refers to the pkg-config/libmpv API version, not the mpv
-player application's release number. The client links the library directly;
-it does not launch an external player window.
+**FFmpeg:** Keep audio resampling and the `atempo` filter enabled for native
+media playback and voice-message speed controls.
 
 ### Bundled components and notices
 
@@ -260,15 +258,15 @@ existing uninstall manifest.
 
 ## Runtime integration
 
-Voice needs a running PulseAudio service or PipeWire's PulseAudio-compatible
-service, plus the voice libraries listed above. Cressida does not install or
+Voice and media playback with sound need a running PulseAudio service or
+PipeWire's PulseAudio-compatible service. Cressida does not install or
 start an audio daemon.
 
 Voice-message recording reuses these existing dependencies, with no additional
 library or recording executable. Keep FFmpeg's Ogg muxer enabled. Cressida
 encodes directly with libopus, so FFmpeg's optional libopus encoder wrapper is
-not required. Received recordings use libmpv's audio-only playback; its media
-backend must support Ogg demuxing and Opus decoding. Recording starts only after
+not required. Received recordings use native audio playback with FFmpeg's Ogg demuxer
+and Opus decoder. Recording starts only after
 the user selects the microphone control. See [voice messages](docs/user/voice-messages.md)
 for controls and limits.
 

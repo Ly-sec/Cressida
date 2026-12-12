@@ -10,7 +10,7 @@ import time
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) < 3:
         raise SystemExit("Expected the native test binary and Pulse server executable")
     binary = str(Path(sys.argv[1]).resolve())
     server = str(Path(sys.argv[2]).resolve())
@@ -70,7 +70,7 @@ def main():
                         log.seek(0)
                         raise RuntimeError("Private audio server failed: " + log.read())
                     time.sleep(0.01)
-                return subprocess.run([binary], env=environment, timeout=30, check=False).returncode
+                return subprocess.run([binary, *sys.argv[3:]], env=environment, timeout=30, check=False).returncode
             finally:
                 process.terminate()
                 try:

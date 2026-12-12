@@ -1,151 +1,215 @@
 #include "media/video_player.h"
 
-#include <EGL/egl.h>
-#include <EGL/eglext.h>
-#include <GLES2/gl2.h>
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <mutex>
+#include <poll.h>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
-#include <vector>
 
 namespace {
+  using namespace std::chrono_literals;
+  using Clock = std::chrono::steady_clock;
   void require(bool value, const char* text) {
     if (!value)
       throw std::runtime_error(text);
   }
-  struct Graphics {
-    EGLDisplay display = EGL_NO_DISPLAY;
-    EGLContext context = EGL_NO_CONTEXT;
-    GLuint texture = 0, fbo = 0;
-    bool initialize() {
-      display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
-      if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr))
+
+  std::vector<std::uint8_t> read(const char* path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+  }
+
+  template <class Predicate> bool pump(media::VideoPlayer& player, Predicate ready) {
+    const auto deadline = Clock::now() + 6s;
+    for (;;) {
+      player.drain();
+      if (!player.state().error.empty())
+        throw std::runtime_error(player.state().error);
+      if (ready())
+        return true;
+      if (Clock::now() >= deadline)
         return false;
-      eglBindAPI(EGL_OPENGL_ES_API);
-      const EGLint attributes[] = {
-          EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE
-      };
-      EGLConfig config{};
-      EGLint count = 0;
-      if (!eglChooseConfig(display, attributes, &config, 1, &count) || !count)
-        return false;
-      const EGLint options[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
-      context = eglCreateContext(display, config, EGL_NO_CONTEXT, options);
-      if (context == EGL_NO_CONTEXT || !eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context))
-        return false;
-      glGenTextures(1, &texture);
-      glBindTexture(GL_TEXTURE_2D, texture);
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1280, 720, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-      glGenFramebuffers(1, &fbo);
-      glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
-      return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+      pollfd descriptor{player.eventFd(), POLLIN, 0};
+      (void)::poll(&descriptor, 1, 25);
     }
-    ~Graphics() {
-      if (context != EGL_NO_CONTEXT) {
-        glDeleteFramebuffers(1, &fbo);
-        glDeleteTextures(1, &texture);
+  }
+
+  // Model bounded range reads and let the test hold exactly one outstanding
+  // read without depending on public media hosts or a network connection.
+  class RangeInput final : public media::VideoInput {
+    const std::vector<std::uint8_t>& m_bytes;
+    mutable std::mutex m_mutex;
+    std::condition_variable m_changed;
+    bool m_block = false, m_cancel = false, m_waiting = false;
+
+  public:
+    explicit RangeInput(const std::vector<std::uint8_t>& bytes) : m_bytes(bytes) {}
+    std::int64_t size() override { return std::int64_t(m_bytes.size()); }
+    std::int64_t read(std::uint64_t offset, std::span<char> output) override {
+      std::unique_lock lock(m_mutex);
+      m_waiting = m_block;
+      m_changed.notify_all();
+      m_changed.wait(lock, [&] { return !m_block || m_cancel; });
+      m_waiting = false;
+      if (m_cancel || offset > m_bytes.size())
+        return -1;
+      constexpr std::size_t rangeSize = 4096;
+      const auto count = std::min({m_bytes.size() - offset, output.size(), rangeSize});
+      std::memcpy(output.data(), m_bytes.data() + offset, count);
+      return count;
+    }
+    void cancel() noexcept override {
+      {
+        std::lock_guard lock(m_mutex);
+        m_cancel = true;
       }
-      if (display != EGL_NO_DISPLAY) {
-        eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        if (context != EGL_NO_CONTEXT)
-          eglDestroyContext(display, context);
-        eglTerminate(display);
+      m_changed.notify_all();
+    }
+    void block(bool value) {
+      {
+        std::lock_guard lock(m_mutex);
+        m_block = value;
       }
+      m_changed.notify_all();
+    }
+    bool waitForRead() {
+      std::unique_lock lock(m_mutex);
+      return m_changed.wait_for(lock, 3s, [&] { return m_waiting; });
     }
   };
 } // namespace
+
 int main(int argc, char** argv) {
-  Graphics graphics;
-  if (!graphics.initialize()) {
-    std::cerr << "No headless EGL/GLES3 context available\n";
-    return 77;
-  }
   try {
-    require(argc == 2, "Video fixture required");
-    std::ifstream file(argv[1], std::ios::binary);
-    std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-    media::VideoPlayer player;
-    auto getProc = +[](void*, const char* name) { return reinterpret_cast<void*>(eglGetProcAddress(name)); };
-    require(player.open(media::memoryVideoInput(bytes), getProc, true), "Initialize embedded video playback");
-    auto pump = [&](auto condition) {
-      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-      while (std::chrono::steady_clock::now() < deadline) {
-        player.update();
-        player.drain();
-        if (player.state().width > 0 && player.state().height > 0)
-          player.render(graphics.fbo, 1280, 720);
-        player.presented();
-        if (!player.state().error.empty())
-          throw std::runtime_error(player.state().error);
-        if (condition())
-          return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-      }
-      return false;
-    };
+    require(argc == 4 || argc == 5, "Three video fixtures are required");
+    const bool silent = argc == 4;
     require(
-        pump([&] { return !player.state().loading && player.state().width > 0; }),
-        "Load a paused video without waiting for a renderable frame"
+        silent || (std::string_view(argv[4]) == "--pulse" && std::getenv("CRESSIDA_VOICE_TEST_PRIVATE")),
+        "An audible test requires a private audio server"
     );
+    const auto bytes = read(argv[1]);
+    media::VideoPlayer player;
+    require(player.open(media::memoryVideoInput(bytes), silent), "Initialize embedded video playback");
+    const auto wait = [&](auto ready) { return pump(player, ready); };
+    require(wait([&] { return !player.state().loading && player.frame(); }), "Preroll a frame while paused");
     require(
         !player.state().playing && player.state().position < .1 && player.state().volume == 25,
         "Videos never autoplay and begin at 25 percent volume"
     );
-    player.pause(false);
-    require(pump([&] { return player.state().position > .1; }), "Explicit Play starts playback");
-    player.render(graphics.fbo, 1280, 720, true);
+    const auto& image = *player.frame();
+    const auto* top = image.rgba.data() + (16 * image.width + image.width / 2) * 4;
+    const auto* bottom = image.rgba.data() + ((image.height - 16) * image.width + image.width / 2) * 4;
     require(
-        pump([&] {
-          // Playback time can advance before the asynchronous renderer supplies its first frame.
-          glBindFramebuffer(GL_FRAMEBUFFER, graphics.fbo);
-          std::uint8_t top[4]{}, bottom[4]{};
-          glReadPixels(640, 16, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, top);
-          glReadPixels(640, 704, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, bottom);
-          return top[0] > 200 && top[2] < 40 && bottom[2] > 200 && bottom[0] < 40;
-        }),
-        "Render upright for ImageNode: texture row zero contains the video's red top half"
+        top[0] > 200 && top[2] < 40 && bottom[2] > 200 && bottom[0] < 40,
+        "Frame rows have the upright orientation required by the native texture"
     );
-    require(player.state().width == 1280 && player.state().height == 720, "Preserve original HD video dimensions");
+    require(image.width == 1280 && image.height == 720, "Preserve original HD video dimensions");
     require(std::abs(player.state().duration - 3) < .2 && player.state().hasAudio, "Expose duration and audio stream");
+    player.pause(false);
+    require(wait([&] { return player.state().position > .18; }), "Explicit Play starts playback");
     player.pause(true);
-    require(pump([&] { return !player.state().playing; }), "Pause playback");
+    require(wait([&] { return !player.state().playing; }), "Pause playback");
     const auto paused = player.state().position;
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    std::this_thread::sleep_for(120ms);
     player.drain();
     require(std::abs(player.state().position - paused) < .15, "Paused playback stops advancing");
     player.seek(1.8);
-    require(pump([&] { return std::abs(player.state().position - 1.8) < .15; }), "Seek while paused");
+    require(
+        wait([&] { return std::abs(player.state().position - 1.8) < .15 && player.frame()->position > 1.65; }),
+        "A paused seek replaces the frame with the requested timestamp"
+    );
     player.volume(35);
     player.speed(1.5);
     player.mute(true);
     require(
-        pump([&] { return player.state().muted && player.state().volume == 35 && player.state().speed == 1.5; }),
+        wait([&] { return player.state().muted && player.state().volume == 35 && player.state().speed == 1.5; }),
         "Volume, mute and playback speed controls"
     );
-    player.speed(1);
     player.pause(false);
-    require(pump([&] { return player.state().position > 2; }), "Resume at the seek position");
-    require(pump([&] { return player.state().ended; }), "Videos end without looping as GIFs");
+    require(
+        wait([&] { return player.state().position > 2.2 && player.frame()->position > 2.0; }),
+        "Video follows the audio clock after seeking and changing playback speed"
+    );
+    require(std::abs(player.state().position - player.frame()->position) < .2, "Resumed audio and video stay aligned");
+    require(wait([&] { return player.state().ended; }), "Videos end without looping as GIFs");
     player.pause(false);
-    require(pump([&] { return !player.state().ended && player.state().position < 1; }), "Replay from the beginning");
+    require(
+        wait([&] {
+          return !player.state().ended
+              && player.state().position > .05
+              && player.state().position < 1
+              && player.frame()->position < 1;
+        }),
+        "Replay from the beginning"
+    );
     player.close();
-    require(player.state().width == 0 && !player.state().playing, "Close clears playback state");
-    require(player.open(media::memoryVideoInput(bytes), getProc, true), "Start a fresh video session");
+    require(!player.frame() && player.state().width == 0 && !player.state().playing, "Close clears playback state");
+
+    const auto stream = read(argv[2]);
+    auto ranges = std::make_shared<RangeInput>(stream);
+    require(player.open(ranges, silent), "Open an MP4 through bounded range reads");
+    require(wait([&] { return player.frame() != nullptr; }), "Range playback prerolls");
+    player.pause(false);
+    require(wait([&] { return player.state().position > .15; }), "Range playback advances");
+    ranges->block(true);
+    require(ranges->waitForRead(), "The decoder is blocked on a media read");
+    require(
+        wait([&] { return player.state().buffering; }), "Playback reports buffering while an input read is blocked"
+    );
+    const auto stalled = player.state().position;
+    std::this_thread::sleep_for(120ms);
+    player.drain();
+    require(std::abs(stalled - player.state().position) < .08, "The audio clock stops during a stalled range request");
+    ranges->block(false);
+    require(
+        wait([&] { return !player.state().buffering && player.state().position > stalled + .18; }),
+        "Playback resumes after the range completes"
+    );
+    player.seek(5.1);
+    player.seek(4.2);
+    require(
+        wait([&] {
+          return player.state().position > 4.22
+              && player.state().position < 4.9
+              && std::abs(player.state().position - player.frame()->position) < .2;
+        }),
+        "The latest range seek resumes with audio and video aligned"
+    );
     player.close();
+
+    auto blocked = std::make_shared<RangeInput>(stream);
+    blocked->block(true);
+    require(player.open(blocked, silent) && blocked->waitForRead(), "Open has an outstanding range read to cancel");
+    const auto closing = Clock::now();
+    player.close();
+    require(Clock::now() - closing < 1s && !player.frame(), "Close cancels the read and joins the workers promptly");
+
+    require(player.open(media::memoryVideoInput(read(argv[3])), silent), "Open VP8 WebM without an audio track");
+    require(wait([&] { return player.frame() && !player.state().hasAudio; }), "Video-only WebM prerolls");
+    player.pause(false);
+    require(wait([&] { return player.state().ended; }), "Video-only playback advances and ends without an audio clock");
+    player.close();
+
     std::vector<std::uint8_t> invalid(128, 0);
-    require(player.open(media::memoryVideoInput(invalid), getProc, true), "Malformed media fails asynchronously");
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    while (player.state().error.empty() && std::chrono::steady_clock::now() < deadline) {
+    require(player.open(media::memoryVideoInput(invalid), silent), "Malformed media fails asynchronously");
+    const auto deadline = Clock::now() + 3s;
+    while (player.state().error.empty() && Clock::now() < deadline) {
+      pollfd descriptor{player.eventFd(), POLLIN, 0};
+      (void)::poll(&descriptor, 1, 50);
       player.drain();
-      player.render(graphics.fbo, 1280, 720);
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     require(!player.state().error.empty(), "Malformed media produces a visible error");
+    std::cout << "Native video, range buffering, seek, cancellation and playback clock checks passed\n";
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

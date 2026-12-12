@@ -1,21 +1,35 @@
 #include "media/video_player.h"
 
 #include "core/log.h"
+#include "media/playback_audio.h"
+#include "media/playback_decoder.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
-#include <mpv/client.h>
-#include <mpv/render_gl.h>
-#include <mpv/stream_cb.h>
-#include <vector>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <thread>
 
 namespace media {
   namespace {
+    using namespace playback;
+    using Clock = AudioOutput::Clock;
     constexpr Logger logger{"playback"};
-    constexpr std::int64_t maximumAudioInputBytes = 20LL * 1024 * 1024;
-    constexpr std::int64_t maximumVideoInputBytes = 512LL * 1024 * 1024;
+    constexpr auto playbackTick = std::chrono::milliseconds(10);
+    constexpr auto pausedAudioTick = std::chrono::milliseconds(50);
+    constexpr auto playheadInterval = std::chrono::milliseconds(40);
+    constexpr double minimumPlaybackSpeed = .5, maximumPlaybackSpeed = 2;
+    constexpr std::size_t maximumPictures = 16;
+    constexpr std::size_t maximumPictureBytes = 96 * 1024 * 1024;
+    constexpr std::size_t maximumAudioChunks = 48;
+    constexpr int silenceFrames = sampleRate / 20;
+
     class MemoryInput final : public VideoInput {
       std::vector<std::uint8_t> m_bytes;
       std::atomic_bool m_cancelled = false;
@@ -26,381 +40,479 @@ namespace media {
         if (m_cancelled || offset > m_bytes.size())
           return -1;
         const auto count = std::min(output.size(), m_bytes.size() - offset);
-        std::memcpy(output.data(), m_bytes.data() + offset, count);
+        if (count)
+          std::memcpy(output.data(), m_bytes.data() + offset, count);
         return count;
       }
       std::int64_t size() override { return m_cancelled ? -1 : std::int64_t(m_bytes.size()); }
       void cancel() noexcept override { m_cancelled = true; }
     };
-    struct Stream {
-      std::shared_ptr<VideoInput> input;
-      std::uint64_t offset = 0;
+
+    struct Transport {
+      std::uint64_t revision = 1;
+      double target = 0;
+      double speed = 1;
+    };
+
+    // Decoding can block on a range read. Presentation and the audio clock
+    // run independently so pause, buffering and cancellation remain responsive.
+    struct Session {
+      process::WakeEvent& wake;
+      const std::shared_ptr<VideoInput> input;
+      const bool audioOnly;
+      const bool silent;
+      std::atomic_bool cancelled = false;
+      std::mutex mutex;
+      std::condition_variable changed;
+      std::thread decoderThread, playbackThread;
+      std::uint64_t activity = 0;
+      Transport requested;
+      bool playing = false, muted = false;
+      double volume;
+      std::optional<VideoState> metadata;
+      std::string error;
+      std::deque<Picture> pictures;
+      std::deque<Samples> samples;
+      std::size_t pictureBytes = 0;
+      double videoEnd = 0;
+      bool pictureBlocked = false, eof = false;
+      std::uint64_t publishedRevision = 0;
+      VideoState published;
+      std::shared_ptr<const VideoFrame> frame;
+
+      Session(process::WakeEvent& event, std::shared_ptr<VideoInput> source, bool audio, bool quiet, double gain)
+          : wake(event), input(std::move(source)), audioOnly(audio), silent(quiet), volume(gain) {
+        published.loading = true;
+      }
+      ~Session() {
+        cancelled = true;
+        input->cancel();
+        {
+          std::lock_guard lock(mutex);
+          notify();
+        }
+        if (decoderThread.joinable())
+          decoderThread.join();
+        if (playbackThread.joinable())
+          playbackThread.join();
+      }
+
+      void notify() {
+        ++activity;
+        changed.notify_all();
+      }
+
+      bool current(std::uint64_t revision) const {
+        return !cancelled && error.empty() && revision == requested.revision;
+      }
+
+      void reset(double target, double speed) {
+        requested = {requested.revision + 1, target, speed};
+        pictures.clear();
+        samples.clear();
+        pictureBytes = 0;
+        videoEnd = target;
+        pictureBlocked = false;
+        eof = false;
+        notify();
+      }
+
+      void fail(std::string message) {
+        logger.debug("playback failed mode={}", audioOnly ? "audio" : "video");
+        error = std::move(message);
+        playing = false;
+        notify();
+        (void)wake.signal();
+      }
+
+      bool queue(std::uint64_t revision, Picture picture) {
+        std::unique_lock lock(mutex);
+        const auto room = [&] {
+          return pictures.size() < maximumPictures
+              && (pictures.empty() || pictureBytes + picture.bytes <= maximumPictureBytes);
+        };
+        if (current(revision) && !room()) {
+          pictureBlocked = true;
+          notify();
+          changed.wait(lock, [&] { return !current(revision) || room(); });
+        }
+        if (!current(revision))
+          return false;
+        pictureBlocked = false;
+        videoEnd = std::max(videoEnd, picture.end);
+        pictureBytes += picture.bytes;
+        pictures.push_back(std::move(picture));
+        notify();
+        return true;
+      }
+
+      bool queue(std::uint64_t revision, Samples audio) {
+        std::unique_lock lock(mutex);
+        changed.wait(lock, [&] { return !current(revision) || samples.size() < maximumAudioChunks; });
+        if (!current(revision))
+          return false;
+        samples.push_back(std::move(audio));
+        notify();
+        return true;
+      }
+
+      void decode() {
+        std::uint64_t revision = 0;
+        try {
+          Decoder decoder(*input, audioOnly, cancelled);
+          const auto info = decoder.open();
+          {
+            std::lock_guard lock(mutex);
+            metadata = info;
+            notify();
+          }
+          bool seek = false;
+          for (;;) {
+            Transport next;
+            {
+              std::unique_lock lock(mutex);
+              changed.wait(lock, [&] { return cancelled || !error.empty() || requested.revision != revision; });
+              if (cancelled || !error.empty())
+                return;
+              next = requested;
+            }
+            revision = next.revision;
+            try {
+              decoder.decode(
+                  next.target, next.speed, seek || next.target > 0,
+                  [&](Picture picture) { return queue(revision, std::move(picture)); },
+                  [&](Samples audio) { return queue(revision, std::move(audio)); },
+                  [&] {
+                    std::lock_guard lock(mutex);
+                    return current(revision);
+                  }
+              );
+              std::lock_guard lock(mutex);
+              if (current(revision)) {
+                eof = true;
+                notify();
+              }
+            } catch (const std::exception& exception) {
+              std::lock_guard lock(mutex);
+              if (current(revision)) {
+                fail(exception.what());
+                return;
+              }
+            }
+            seek = true;
+          }
+        } catch (const std::exception& exception) {
+          std::lock_guard lock(mutex);
+          if (!cancelled)
+            fail(exception.what());
+        }
+      }
+
+      static std::int64_t audioFrame(double position, const Transport& transport) {
+        return std::llround((position - transport.target) * sampleRate / transport.speed);
+      }
+
+      // Audio timestamps share the same origin as video timestamps. Write
+      // silence for known gaps, and wait when the decoder has provided neither
+      // samples nor a timestamp that establishes a gap.
+      void feed(AudioOutput& output, const Transport& transport) {
+        constexpr std::array<float, silenceFrames * channels> silence{};
+        int remaining = output.writable();
+        while (remaining > 0) {
+          const auto cursor = output.written();
+          const auto next = samples.empty() ? (eof || pictureBlocked ? audioFrame(videoEnd, transport) : cursor)
+                                            : audioFrame(samples.front().start, transport);
+          if (cursor < next) {
+            const auto count = int(std::min<std::int64_t>(next - cursor, std::min(remaining, silenceFrames)));
+            output.write(std::span(silence).first(count * channels));
+            remaining -= count;
+          } else if (samples.empty()) {
+            break;
+          } else {
+            const auto& values = samples.front().values;
+            const auto size = std::int64_t(values.size() / channels);
+            const auto offset = std::min(cursor - next, size);
+            const auto count = std::min<std::int64_t>(size - offset, remaining);
+            if (count) {
+              output.write(std::span(values).subspan(offset * channels, count * channels));
+              remaining -= int(count);
+            }
+            if (offset + count == size) {
+              samples.pop_front();
+              changed.notify_all();
+            }
+          }
+        }
+      }
+
+      void publish(
+          const Transport& transport, double position, bool buffering, bool ended,
+          std::shared_ptr<const VideoFrame> displayed, Clock::time_point now, Clock::time_point& lastPosition
+      ) {
+        const bool updatePosition = !playing
+            || published.loading
+            || buffering != published.buffering
+            || ended
+            || now - lastPosition >= playheadInterval
+            || transport.revision != publishedRevision;
+        auto state = *metadata;
+        state.buffering = buffering;
+        state.ended = ended;
+        state.position = updatePosition ? position : published.position;
+        if (displayed) {
+          frame = std::move(displayed);
+          state.width = frame->width;
+          state.height = frame->height;
+        } else {
+          if (frame) {
+            state.width = frame->width;
+            state.height = frame->height;
+          }
+          if (published == state && publishedRevision == transport.revision)
+            return;
+        }
+        if (updatePosition)
+          lastPosition = now;
+        published = std::move(state);
+        publishedRevision = transport.revision;
+        (void)wake.signal();
+      }
+
+      void play() {
+        Transport transport{0};
+        PictureConverter converter;
+        std::unique_ptr<AudioOutput> output;
+        double position = 0;
+        bool preroll = false, ended = false, previouslyPlaying = false;
+        auto lastTick = Clock::now(), lastPosition = lastTick;
+        std::unique_lock lock(mutex);
+        while (!cancelled && error.empty()) {
+          try {
+            changed.wait(lock, [&] { return cancelled || !error.empty() || metadata.has_value(); });
+            if (cancelled || !error.empty())
+              break;
+            const bool fresh = transport.revision != requested.revision;
+            const auto now = Clock::now();
+            if (fresh) {
+              transport = requested;
+              position = transport.target;
+              preroll = audioOnly;
+              ended = false;
+              output.reset();
+            }
+            const bool run = playing;
+            const auto gain = muted ? 0 : volume / 100;
+            const bool hasAudio = metadata->hasAudio;
+            lock.unlock();
+            if (hasAudio && run && !output)
+              output = std::make_unique<AudioOutput>(silent, gain);
+            if (output)
+              output->tick(now, run, gain);
+            lock.lock();
+            if (!current(transport.revision))
+              continue;
+
+            bool buffering = false;
+            if (run && output) {
+              feed(*output, transport);
+              position = transport.target + output->played() * transport.speed / sampleRate;
+              const bool allWritten = eof && samples.empty() && output->written() >= audioFrame(videoEnd, transport);
+              ended = allWritten && output->drained();
+              buffering = !allWritten && output->played() == output->written();
+            } else if (output) {
+              position = transport.target + output->played() * transport.speed / sampleRate;
+            } else if (run && !fresh) {
+              const auto elapsed = std::chrono::duration<double>(now - lastTick).count();
+              if (previouslyPlaying)
+                position = std::min(videoEnd, position + elapsed * transport.speed);
+              ended = eof && position >= videoEnd;
+              buffering = !ended && position >= videoEnd;
+            }
+            lastTick = now;
+            previouslyPlaying = run;
+
+            std::optional<Picture> due;
+            while (!pictures.empty() && (!preroll || pictures.front().start <= position)) {
+              due = std::move(pictures.front());
+              pictureBytes -= due->bytes;
+              pictures.pop_front();
+              preroll = true;
+            }
+            std::shared_ptr<const VideoFrame> displayed;
+            if (due) {
+              changed.notify_all();
+              lock.unlock();
+              displayed = converter.convert(*due);
+              lock.lock();
+              if (!current(transport.revision))
+                continue;
+            }
+            if (!preroll && eof && !frame)
+              throw std::runtime_error("This media has no playable video frames.");
+            if (ended) {
+              playing = false;
+              position = std::max(position, metadata->duration);
+            }
+            const bool waitingForFrame = !preroll && !eof;
+            publish(
+                transport, position, buffering || (run && waitingForFrame), ended, std::move(displayed), now,
+                lastPosition
+            );
+
+            const auto updated = activity;
+            const auto idle = [&] { return cancelled || updated != activity; };
+            if (playing)
+              changed.wait_until(lock, now + playbackTick, idle);
+            else if (output)
+              changed.wait_for(lock, pausedAudioTick, idle);
+            else
+              changed.wait(lock, idle);
+          } catch (const std::exception& exception) {
+            if (!lock.owns_lock())
+              lock.lock();
+            if (current(transport.revision)) {
+              fail(exception.what());
+              break;
+            }
+          }
+        }
+      }
     };
   } // namespace
+
   std::shared_ptr<VideoInput> memoryVideoInput(std::span<const std::uint8_t> bytes) {
     return std::make_shared<MemoryInput>(bytes);
   }
+
   struct VideoPlayer::Impl {
     process::WakeEvent wake;
-    mpv_handle* player = nullptr;
-    mpv_render_context* renderer = nullptr;
-    std::shared_ptr<VideoInput> input;
-    std::atomic_bool redraw = false;
-    bool audioOnly = false, oneShot = false;
+    std::unique_ptr<Session> session;
     VideoState state;
-    bool option(const char* name, const char* value, bool allowMissing = false) {
-      const auto error = mpv_set_option_string(player, name, value);
-      if (error >= 0)
-        return true;
-      if (allowMissing && error == MPV_ERROR_OPTION_NOT_FOUND) {
-        logger.debug("player option unavailable name={} code={}", name, error);
-        return true;
-      }
-      logger.warn("player option failed name={} code={}", name, error);
-      return false;
-    }
-    void flag(const char* name, bool value) {
-      int flag = value;
-      mpv_set_property_async(player, 0, name, MPV_FORMAT_FLAG, &flag);
-    }
+    std::shared_ptr<const VideoFrame> frame;
   };
+
   VideoPlayer::VideoPlayer() : m(std::make_unique<Impl>()) {}
   VideoPlayer::~VideoPlayer() { close(); }
-  bool VideoPlayer::open(std::shared_ptr<VideoInput> input, GetProc getProc, bool silent) {
-    return openInternal(std::move(input), getProc, silent, false);
+
+  bool VideoPlayer::open(std::shared_ptr<VideoInput> input, bool silent) {
+    return openInternal(std::move(input), false, silent);
   }
   bool VideoPlayer::openAudio(std::shared_ptr<VideoInput> input, bool silent) {
-    return openInternal(std::move(input), nullptr, silent, true);
+    return openInternal(std::move(input), true, silent);
   }
   bool VideoPlayer::openSound(std::shared_ptr<VideoInput> input, double volume, bool silent) {
-    return openInternal(std::move(input), nullptr, silent, true, true, volume);
+    return openInternal(std::move(input), true, silent, volume);
   }
-  bool VideoPlayer::openInternal(
-      std::shared_ptr<VideoInput> input, GetProc getProc, bool silent, bool audioOnly, bool oneShot,
-      double initialVolume
-  ) {
+
+  bool VideoPlayer::openInternal(std::shared_ptr<VideoInput> input, bool audioOnly, bool silent, double volume) {
     close();
-    m->audioOnly = audioOnly;
-    m->state.loading = true;
-    m->input = std::move(input);
-    m->player = mpv_create();
-    const auto mode = audioOnly ? "audio" : "video";
-    logger.debug("player opening mode={}", mode);
-    auto fail = [&](const char* stage) {
-      logger.warn("player initialization failed mode={} stage={}", mode, stage);
-      close();
+    const auto fail = [&] {
       m->state.error = audioOnly ? "Could not initialize the sound preview." : "Could not initialize video playback.";
       return false;
     };
-    if (!m->input || !m->player)
-      return fail(!m->input ? "input" : "player-create");
-    for (const auto& [name, value] :
-         {std::pair{"config", "no"},
-          {"terminal", "no"},
-          {"input-default-bindings", "no"},
-          {"input-vo-keyboard", "no"},
-          {"osd-level", "0"},
-          {"sub-auto", "no"},
-          {"audio-file-auto", "no"},
-          {"cover-art-auto", "no"},
-          {"access-references", "no"},
-          {"load-unsafe-playlists", "no"},
-          {"resume-playback", "no"},
-          {"save-position-on-quit", "no"},
-          {"vo", audioOnly ? "null" : "libmpv"},
-          {"keep-open", oneShot ? "no" : "yes"},
-          {"loop-file", "no"},
-          {"vd-lavc-threads", "2"},
-          {"pause", "yes"},
-          {"volume", "25"},
-          {"hwdec", "no"},
-          {"gpu-hwdec-interop", "no"},
-          {"vd-lavc-o", "max_pixels=8388608"},
-          {"demuxer-max-bytes", "32MiB"},
-          {"demuxer-max-back-bytes", "8MiB"},
-          {"cache-secs", "10"}})
-      if (!m->option(name, value))
-        return fail("options");
-    // These options are omitted when their scripting features are compiled out.
-    // When present, disabling them must still succeed before initialization.
-    for (const char* name : {"load-scripts", "ytdl", "osc"})
-      if (!m->option(name, "no", true))
-        return fail("options");
-    if (!std::isfinite(initialVolume) || initialVolume < 0 || initialVolume > 100)
-      return fail("volume");
-    if (mpv_set_option(m->player, "volume", MPV_FORMAT_DOUBLE, &initialVolume) < 0)
-      return fail("volume");
-    if (oneShot && !m->option("gapless-audio", "no"))
-      return fail("audio-drain");
-    m->state.volume = initialVolume;
-    m->oneShot = oneShot;
-    // The custom stream is the only input. Embedded playlists, tracks and
-    // container references cannot open files or secondary URLs through FFmpeg.
-    char protocol[] = "protocol_whitelist", formats[] = "format_whitelist";
-    char empty[] = "", videoFormats[] = "mov,matroska,webm", audioFormats[] = "ogg,mp3";
-    char* keys[] = {protocol, formats};
-    mpv_node values[2]{};
-    values[0].format = values[1].format = MPV_FORMAT_STRING;
-    values[0].u.string = empty;
-    values[1].u.string = audioOnly ? audioFormats : videoFormats;
-    mpv_node_list list{2, values, keys};
-    mpv_node options{};
-    options.format = MPV_FORMAT_NODE_MAP;
-    options.u.list = &list;
-    if (mpv_set_option(m->player, "demuxer-lavf-o", MPV_FORMAT_NODE, &options) < 0)
-      return fail("demuxer-options");
-    if (silent && !m->option("ao", "null"))
-      return fail("audio-output");
-    if (audioOnly && !m->option("vid", "no"))
-      return fail("audio-mode");
-    if (mpv_initialize(m->player) < 0)
-      return fail("player-initialize");
-    mpv_set_wakeup_callback(
-        m->player, [](void* context) { (void)static_cast<Impl*>(context)->wake.signal(); }, m.get()
-    );
-    if (mpv_stream_cb_add_ro(
-            m->player, "cressida-video", m.get(),
-            [](void* context, char* uri, mpv_stream_cb_info* info) -> int {
-              try {
-                if (std::strcmp(uri, "cressida-video://current") != 0)
-                  return MPV_ERROR_LOADING_FAILED;
-                auto input = static_cast<Impl*>(context)->input;
-                if (!input
-                    || input->size() <= 0
-                    || input->size()
-                        > (static_cast<Impl*>(context)->audioOnly ? maximumAudioInputBytes : maximumVideoInputBytes))
-                  return MPV_ERROR_LOADING_FAILED;
-                auto stream = std::make_unique<Stream>();
-                stream->input = std::move(input);
-                info->cookie = stream.release();
-                info->read_fn = [](void* cookie, char* output, std::uint64_t size) -> std::int64_t {
-                  auto& stream = *static_cast<Stream*>(cookie);
-                  try {
-                    const auto count =
-                        stream.input->read(stream.offset, {output, std::min<std::uint64_t>(size, 1024 * 1024)});
-                    if (count > 0)
-                      stream.offset += count;
-                    return count;
-                  } catch (...) {
-                    return -1;
-                  }
-                };
-                info->seek_fn = [](void* cookie, std::int64_t offset) -> std::int64_t {
-                  auto& stream = *static_cast<Stream*>(cookie);
-                  if (offset < 0)
-                    return -1;
-                  stream.offset = offset;
-                  return offset;
-                };
-                info->size_fn = [](void* cookie) -> std::int64_t {
-                  try {
-                    return static_cast<Stream*>(cookie)->input->size();
-                  } catch (...) {
-                    return -1;
-                  }
-                };
-                info->cancel_fn = [](void* cookie) { static_cast<Stream*>(cookie)->input->cancel(); };
-                info->close_fn = [](void* cookie) { delete static_cast<Stream*>(cookie); };
-                return 0;
-              } catch (...) {
-                return MPV_ERROR_LOADING_FAILED;
-              }
-            }
-        )
-        < 0)
-      return fail("stream-register");
-    if (!audioOnly) {
-      mpv_opengl_init_params gl{getProc, nullptr};
-      int advanced = 1;
-      mpv_render_param params[] = {
-          {MPV_RENDER_PARAM_API_TYPE, const_cast<char*>(MPV_RENDER_API_TYPE_OPENGL)},
-          {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gl},
-          {MPV_RENDER_PARAM_ADVANCED_CONTROL, &advanced},
-          {}
-      };
-      if (mpv_render_context_create(&m->renderer, m->player, params) < 0)
-        return fail("render-context");
-      mpv_render_context_set_update_callback(
-          m->renderer,
-          [](void* context) {
-            auto& impl = *static_cast<Impl*>(context);
-            impl.redraw = true;
-            (void)impl.wake.signal();
-          },
-          m.get()
-      );
+    if (!input || !m->wake.valid() || !std::isfinite(volume) || volume < 0 || volume > 100)
+      return fail();
+    try {
+      m->session = std::make_unique<Session>(m->wake, std::move(input), audioOnly, silent, volume);
+      auto& session = *m->session;
+      session.decoderThread = std::thread([&session] { session.decode(); });
+      session.playbackThread = std::thread([&session] { session.play(); });
+      m->state.loading = true;
+      m->state.volume = volume;
+      return true;
+    } catch (const std::exception&) {
+      close();
+      return fail();
     }
-    for (const char* name : {"time-pos", "duration", "volume", "speed"})
-      mpv_observe_property(m->player, 0, name, MPV_FORMAT_DOUBLE);
-    for (const char* name : {"pause", "paused-for-cache", "eof-reached", "mute"})
-      mpv_observe_property(m->player, 0, name, MPV_FORMAT_FLAG);
-    for (const char* name : {"video-params/dw", "video-params/dh", "audio-params/samplerate"})
-      mpv_observe_property(m->player, 0, name, MPV_FORMAT_INT64);
-    const char* command[] = {"loadfile", "cressida-video://current", nullptr};
-    if (mpv_command_async(m->player, 0, command) < 0)
-      return fail("load-command");
-    m->state.playing = false;
-    return true;
   }
+
   void VideoPlayer::close() {
-    if (m->player)
-      logger.debug("player closing mode={}", m->audioOnly ? "audio" : "video");
-    if (m->input)
-      m->input->cancel();
-    if (m->renderer) {
-      mpv_render_context_set_update_callback(m->renderer, nullptr, nullptr);
-      mpv_render_context_free(m->renderer);
-      m->renderer = nullptr;
-    }
-    if (m->player) {
-      mpv_set_wakeup_callback(m->player, nullptr, nullptr);
-      mpv_terminate_destroy(m->player);
-      m->player = nullptr;
-    }
-    m->input.reset();
-    m->redraw = false;
+    m->session.reset();
     m->state = {};
+    m->frame.reset();
     m->wake.drain();
   }
+
   bool VideoPlayer::drain() {
     m->wake.drain();
-    if (!m->player)
+    if (!m->session)
       return false;
-    bool changed = m->redraw;
-    while (auto* event = mpv_wait_event(m->player, 0)) {
-      if (event->event_id == MPV_EVENT_NONE)
-        break;
-      changed = true;
-      if (event->event_id == MPV_EVENT_FILE_LOADED) {
-        m->state.loading = false;
-        logger.debug("media loaded mode={}", m->audioOnly ? "audio" : "video");
-      }
-      if (event->event_id == MPV_EVENT_END_FILE) {
-        const auto& end = *static_cast<mpv_event_end_file*>(event->data);
-        m->state.loading = m->state.playing = false;
-        if (m->oneShot && end.reason == MPV_END_FILE_REASON_EOF)
-          m->state.ended = true;
-        if (end.reason == MPV_END_FILE_REASON_ERROR) {
-          logger.warn("playback failed mode={} code={}", m->audioOnly ? "audio" : "video", end.error);
-          m->state.error = m->audioOnly ? "This sound is unavailable or unsupported."
-                                        : "Video unavailable or unsupported. Try Open original.";
-        }
-      }
-      if (event->event_id != MPV_EVENT_PROPERTY_CHANGE)
-        continue;
-      const auto& property = *static_cast<mpv_event_property*>(event->data);
-      if (!property.data)
-        continue;
-      const std::string_view name(property.name);
-      if (property.format == MPV_FORMAT_DOUBLE) {
-        const double value = *static_cast<double*>(property.data);
-        if (!std::isfinite(value))
-          continue;
-        if (name == "time-pos")
-          m->state.position = std::max(0.0, value);
-        if (name == "duration")
-          m->state.duration = std::max(0.0, value);
-        if (name == "volume")
-          m->state.volume = std::clamp(value, 0.0, 100.0);
-        if (name == "speed")
-          m->state.speed = value;
-      } else if (property.format == MPV_FORMAT_FLAG) {
-        const bool value = *static_cast<int*>(property.data);
-        if (name == "pause")
-          m->state.playing = !value;
-        if (name == "paused-for-cache")
-          m->state.buffering = value;
-        // One-shot sounds finish on END_FILE so their output drains before teardown.
-        if (name == "eof-reached" && !m->oneShot) {
-          m->state.ended = value;
-          if (value)
-            m->state.playing = false;
-        }
-        if (name == "mute")
-          m->state.muted = value;
-      } else if (property.format == MPV_FORMAT_INT64) {
-        const auto value = *static_cast<std::int64_t*>(property.data);
-        if (name == "video-params/dw")
-          m->state.width = std::clamp<std::int64_t>(value, 0, 100000);
-        if (name == "video-params/dh")
-          m->state.height = std::clamp<std::int64_t>(value, 0, 100000);
-        if (name == "audio-params/samplerate")
-          m->state.hasAudio = value > 0;
-      }
+    const auto& session = *m->session;
+    std::lock_guard lock(m->session->mutex);
+    auto state = m->state;
+    if (session.publishedRevision == session.requested.revision)
+      state = session.published;
+    state.playing = session.playing;
+    state.volume = session.volume;
+    state.muted = session.muted;
+    state.speed = session.requested.speed;
+    if (!session.error.empty()) {
+      state.loading = state.buffering = false;
+      state.error = session.error;
     }
-    if (m->state.error.empty()
-        && (m->state.width > 4096
-            || m->state.height > 4096
-            || std::int64_t(m->state.width) * m->state.height > 8388608)) {
-      pause(true);
-      logger.warn("playback failed stage=canvas-limit");
-      m->state.error = "This video exceeds the supported canvas size.";
-    }
+    const bool changed = state != m->state || m->frame != session.frame;
+    m->state = std::move(state);
+    m->frame = session.frame;
     return changed;
   }
+
   void VideoPlayer::pause(bool paused) {
-    if (!m->player)
+    if (!m->session)
       return;
-    if (!paused && m->state.ended)
-      seek(0);
-    m->flag("pause", paused);
-    m->state.playing = !paused;
+    auto& session = *m->session;
+    std::lock_guard lock(session.mutex);
+    if (!session.error.empty())
+      return;
+    if (!paused && session.publishedRevision == session.requested.revision && session.published.ended) {
+      session.reset(0, session.requested.speed);
+      m->state.ended = false;
+    }
+    if (session.playing == !paused)
+      return;
+    m->state.playing = session.playing = !paused;
+    session.notify();
   }
+
   void VideoPlayer::seek(double seconds) {
-    if (!m->player || !std::isfinite(seconds))
+    if (!m->session || !std::isfinite(seconds))
       return;
-    const auto value = std::to_string(std::clamp(seconds, 0.0, m->state.duration));
-    const char* command[] = {"seek", value.c_str(), "absolute+exact", nullptr};
-    mpv_command_async(m->player, 0, command);
+    auto& session = *m->session;
+    std::lock_guard lock(session.mutex);
+    session.reset(std::clamp(seconds, 0.0, m->state.duration), session.requested.speed);
     m->state.ended = false;
   }
+
   void VideoPlayer::volume(double percent) {
-    if (!m->player || !std::isfinite(percent))
+    if (!m->session || !std::isfinite(percent))
       return;
-    percent = std::clamp(percent, 0.0, 100.0);
-    mpv_set_property_async(m->player, 0, "volume", MPV_FORMAT_DOUBLE, &percent);
-    m->state.volume = percent;
+    std::lock_guard lock(m->session->mutex);
+    m->state.volume = m->session->volume = std::clamp(percent, 0.0, 100.0);
+    m->session->notify();
   }
+
   void VideoPlayer::mute(bool muted) {
-    if (!m->player)
+    if (!m->session)
       return;
-    m->flag("mute", muted);
-    m->state.muted = muted;
+    std::lock_guard lock(m->session->mutex);
+    m->state.muted = m->session->muted = muted;
+    m->session->notify();
   }
+
   void VideoPlayer::speed(double rate) {
-    constexpr double minimumPlaybackSpeed = .5, maximumPlaybackSpeed = 2;
-    if (!m->player || !std::isfinite(rate))
+    if (!m->session || !std::isfinite(rate))
       return;
+    auto& session = *m->session;
+    std::lock_guard lock(session.mutex);
     rate = std::clamp(rate, minimumPlaybackSpeed, maximumPlaybackSpeed);
-    mpv_set_property_async(m->player, 0, "speed", MPV_FORMAT_DOUBLE, &rate);
+    if (session.requested.speed == rate)
+      return;
+    const auto target =
+        session.publishedRevision == session.requested.revision ? session.published.position : session.requested.target;
+    session.reset(target, rate);
     m->state.speed = rate;
   }
-  bool VideoPlayer::render(unsigned framebuffer, int width, int height, bool force) {
-    if (!m->renderer || width <= 0 || height <= 0)
-      return false;
-    const auto update = mpv_render_context_update(m->renderer);
-    if (!m->redraw.exchange(false) && !force && !(update & MPV_RENDER_UPDATE_FRAME))
-      return false;
-    mpv_opengl_fbo fbo{int(framebuffer), width, height, 0};
-    // ImageNode treats texture row zero as the image's top edge. This target is
-    // a sampled texture, not the window framebuffer; do not apply the window flip.
-    int flip = 0, block = 0;
-    mpv_render_param params[] = {
-        {MPV_RENDER_PARAM_OPENGL_FBO, &fbo},
-        {MPV_RENDER_PARAM_FLIP_Y, &flip},
-        {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &block},
-        {}
-    };
-    return mpv_render_context_render(m->renderer, params) >= 0;
-  }
-  void VideoPlayer::update() {
-    if (m->renderer && (mpv_render_context_update(m->renderer) & MPV_RENDER_UPDATE_FRAME))
-      m->redraw = true;
-  }
-  void VideoPlayer::presented() {
-    if (m->renderer)
-      mpv_render_context_report_swap(m->renderer);
-  }
+
   const VideoState& VideoPlayer::state() const { return m->state; }
+  const std::shared_ptr<const VideoFrame>& VideoPlayer::frame() const { return m->frame; }
   int VideoPlayer::eventFd() const noexcept { return m->wake.fd(); }
 } // namespace media

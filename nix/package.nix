@@ -34,7 +34,6 @@
   md4c,
   libsecret,
   ffmpeg-headless,
-  mpv-unwrapped,
   rlottie,
   shared-mime-info,
   opus,
@@ -98,7 +97,6 @@ stdenv.mkDerivation {
     openssl
     qrencode
     ffmpeg-headless
-    mpv-unwrapped
     rlottie
     opus
     libsodium

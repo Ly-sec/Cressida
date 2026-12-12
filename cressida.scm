@@ -3,6 +3,7 @@
 
 (define-module (cressida)
   #:use-module (guix packages)
+  #:use-module (guix download)
   #:use-module (guix gexp)
   #:use-module (guix git-download)
   #:use-module (guix build-system meson)
@@ -11,17 +12,18 @@
   #:use-module (gnu packages)
   #:use-module (gnu packages aidc) ;qrencode
   #:use-module (gnu packages pkg-config) ;pkg-config
-  #:use-module (gnu packages freedesktop) ;wayland, wayland-protocols, xdg-utils
+  #:use-module (gnu packages freedesktop) ;wayland, wayland-protocols, shared-mime-info, xdg-utils
   #:use-module (gnu packages curl) ;curl
   #:use-module (gnu packages fontutils) ;fontconfig, freetype
   #:use-module (gnu packages fonts) ;font-google-noto-emoji
   #:use-module (gnu packages gl) ;libglvnd, mesa
   #:use-module (gnu packages glib) ;glib, dbus
   #:use-module (gnu packages gnome) ;libsecret, librsvg
-  #:use-module (gnu packages image) ;libjxl, libwebp, wuffs
+  #:use-module (gnu packages image) ;libjxl, libwebp
+  #:use-module (gnu packages linux) ;pipewire
   #:use-module (gnu packages python) ;python
   #:use-module (gnu packages gtk) ;cairo, harfbuzz, pango
-  #:use-module (gnu packages video) ;mpv
+  #:use-module (gnu packages video) ;ffmpeg
   #:use-module (gnu packages xdisorg) ;libxkbcommon
   #:use-module (gnu packages markup) ;md4c
   #:use-module (gnu packages animation) ;rlottie
@@ -40,6 +42,33 @@
               (or (git-predicate (current-source-directory))
                   (const #t))))
 
+(define curl-backport?
+  (not (version>=? (package-version curl) "8.16.0")))
+
+(define curl-with-websockets
+  (package
+    (inherit curl)
+    (version (if curl-backport? "8.24.0" (package-version curl)))
+    (source (if curl-backport?
+                (origin
+                  (method url-fetch)
+                  (uri (string-append "https://curl.se/download/curl-" version ".tar.xz"))
+                  (sha256 (base32 "0x5iwkmyxgkfcr7n6jk5im9x0pnd9cldg9bxascwqrirga0qc8gw")))
+                (package-source curl)))
+    (native-inputs
+     (if curl-backport?
+         (modify-inputs (package-native-inputs curl)
+           (prepend openssl))
+         (package-native-inputs curl)))
+    (arguments
+     (substitute-keyword-arguments (package-arguments curl)
+       ((#:configure-flags flags #~'())
+        (if curl-backport?
+            #~(cons* "--enable-websockets"
+                     "--with-ca-bundle=/etc/ssl/certs/ca-certificates.crt"
+                     #$flags)
+            #~(cons "--enable-websockets" #$flags)))))))
+
 (define-public cressida-git
   (package
     (name "cressida-git")
@@ -55,20 +84,6 @@
       #:build-type "release"
       #:phases
       #~(modify-phases %standard-phases
-          (add-after 'unpack 'use-system-wuffs
-            (lambda _
-              (delete-file-recursively "third_party/wuffs/")
-              ;; so meson wouldn't complain
-              (substitute* "meson.build"
-                (("'src', 'third_party/wuffs'")
-                 "'src'")
-                ((", 'third_party/wuffs/LICENSE-APACHE', 'third_party/wuffs/LICENSE-MIT'")
-                 ""))
-              ;; so tests wouldn't complain
-              (substitute* "tests/installation_test.py"
-                (("\\(\"LICENSE\", \"LICENSE-APACHE\", \"LICENSE-MIT\"\\)")
-                 "(\"LICENSE\",)"))))
-
           (add-before 'configure 'fix-native-controls-test
             (lambda _
               (substitute* "meson.build"
@@ -105,34 +120,39 @@
                          xdg-utils ; for tests
                          dbus ; for tests
                          wayland-protocols))
-    (inputs (list cairo
-                  curl
-                  ffmpeg
-                  fontconfig
-                  freetype
-                  glib
-                  harfbuzz
-                  libjxl
-                  libsecret
-                  wuffs
-                  stb-image-resize2
-                  stb-image-write
-                  (librsvg-for-system)
-                  libwebp
-                  libxkbcommon
-                  md4c
-                  mesa
-                  mpv
-                  nlohmann-json
-                  openssl
-                  (list zstd "lib")
-                  pango
-                  qrencode
-                  rlottie
-                  tomlplusplus
-                  libsodium
-                  pulseaudio
-                  opus))
+    (inputs
+     (modify-inputs
+         ;; pkg-config resolves the backport's private requirements during lookup.
+         (if curl-backport? (package-inputs curl) '())
+       (prepend cairo
+                curl-with-websockets
+                ffmpeg
+                fontconfig
+                freetype
+                glib
+                harfbuzz
+                libglvnd
+                libjxl
+                libsecret
+                stb-image-resize2
+                stb-image-write
+                (librsvg-for-system)
+                libwebp
+                libxkbcommon
+                md4c
+                mesa
+                nlohmann-json
+                openssl
+                (list zstd "lib")
+                pango
+                pipewire
+                qrencode
+                rlottie
+                shared-mime-info
+                tomlplusplus
+                libsodium
+                pulseaudio
+                opus)))
     (home-page "https://github.com/Ly-sec/Cressida")
     (synopsis "Native C++ Discord desktop client")
     (description "A native Discord desktop client for Linux and Wayland.")

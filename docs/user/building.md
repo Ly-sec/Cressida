@@ -40,7 +40,7 @@ libraries.
 | QR sign-in        | `openssl >= 3.0`, `libqrencode`                        |
 | Markdown          | `md4c`                                                 |
 | Video             | `libavformat`, `libavcodec`, `libavutil`, `libswscale` |
-| Native playback   | `mpv >= 2.3` pkg-config API version                    |
+| Native playback   | `libavfilter`, `libpulse`                              |
 | Voice audio       | `libpulse`, `opus`                                     |
 | Screen capture    | `libpipewire-0.3`                                      |
 | Voice encryption  | `libsodium`, `libcrypto >= 3.0`                        |
@@ -50,10 +50,10 @@ libraries.
 On Alpine, install `libqrencode-dev` for QR sign-in development headers and
 pkg-config metadata.
 
-The libmpv requirement refers to its pkg-config API version, not the player
-application's release number. Old stb packages with only `stb_image_resize.h`
-are insufficient. The Nix package pins stb revision
-`f1c79c02822848a9bed4315b12c8c8f3761e1296` as a known reference.
+Use FFmpeg 6.1 or later with audio resampling and the `atempo` filter enabled.
+Old stb packages with only `stb_image_resize.h` are insufficient. The Nix
+package pins stb revision `f1c79c02822848a9bed4315b12c8c8f3761e1296` as a known
+reference.
 
 The **linked libcurl** must support secure WebSockets. A separate curl
 executable with different features does not fix the library. Native Meson

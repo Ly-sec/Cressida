@@ -78,9 +78,11 @@ comparison tests; leave it disabled for ordinary packages. The
 application. See
 [Building](building.md#check-encryption-without-desktop-dependencies).
 
-Voice requires a running PulseAudio service or PipeWire with its
-PulseAudio-compatible service. The client does not start or install an audio
-daemon. Device enumeration alone does not start microphone capture.
+Voice and native media playback with sound require a running PulseAudio service
+or PipeWire with its PulseAudio-compatible service. The client does not start or
+install an audio daemon. Device enumeration alone does not start microphone
+capture. Keep FFmpeg audio resampling and the `atempo` filter available for
+voice-message playback speeds.
 
 Screen capture additionally links the PipeWire client library (`libpipewire-0.3`
 through pkg-config) and GIO's Unix support (`gio-unix-2.0`). Keep the FFmpeg
@@ -209,6 +211,12 @@ notices, preserving H.264 decoding in the bundled FFmpeg libraries. Package
 checks wait up to 30 seconds for their private compositor, forward its socket
 through Flatpak's normal Wayland permission and print startup or playback
 failures directly in the job output.
+
+AppImage creation passes `--unsigned --external-updates` to the patched
+packaging tool. These images carry no embedded OpenPGP signing key or
+AppImageUpdate metadata; **Settings > Updates** uses release metadata and
+`SHA256SUMS`. Image creation reports success with this configuration, then the
+release job runs the package checks.
 
 The release job attaches both `.AppImage` and `.flatpak` files for each
 architecture, a `cressida-VERSION.tar.xz` source archive and `SHA256SUMS`

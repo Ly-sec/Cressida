@@ -3912,11 +3912,6 @@ namespace app {
       if (m_video.state().playing)
         m_video.pause(true);
     }
-    if (m_videoContext != EGL_NO_CONTEXT && m_videoVisible) {
-      eglMakeCurrent(m_window.graphics().display(), EGL_NO_SURFACE, EGL_NO_SURFACE, m_videoContext);
-      m_video.presented();
-      m_window.context().makeCurrent(m_window.target());
-    }
     if (m_startupRevealStart && *m_startupRevealStart == std::chrono::steady_clock::time_point{}) {
       m_startupRevealStart = std::chrono::steady_clock::now();
       const auto session = m_session;
@@ -4849,13 +4844,6 @@ namespace app {
     if (auto snapshot = m_themes.drain()) {
       m_themeSnapshot = std::move(*snapshot);
       m_window.invalidate();
-    }
-    // Advanced-control requests must be serviced before video metadata arrives,
-    // including while paused or offscreen. Waiting for dimensions deadlocks load.
-    if (m_videoContext != EGL_NO_CONTEXT) {
-      eglMakeCurrent(m_window.graphics().display(), EGL_NO_SURFACE, EGL_NO_SURFACE, m_videoContext);
-      m_video.update();
-      m_window.context().makeCurrent(m_window.target());
     }
     if (m_video.drain())
       m_window.invalidate();

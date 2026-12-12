@@ -38,8 +38,9 @@ Package names differ by distribution. Pay particular attention to:
 
 - **libcurl 8.16 or newer**, built with HTTPS and secure WebSockets (`wss`).
 - **stb** headers including `stb_image_resize2.h` and `stb_image_write.h`.
-- **libzstd**, libmpv, FFmpeg, rlottie, librsvg, WebP and JPEG XL development
-  files.
+- **FFmpeg 6.1 or later**, including `libavfilter`, and **PulseAudio** client
+  development files for native playback.
+- **libzstd**, rlottie, librsvg, WebP and JPEG XL development files.
 - **toml++**, MD4C, nlohmann JSON and the font/text libraries.
 - **OpenSSL 3.0 or newer** and **libqrencode** development headers and
   pkg-config metadata for QR sign-in.

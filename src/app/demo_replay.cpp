@@ -1286,7 +1286,7 @@ namespace app {
       throw std::runtime_error("DM profile replay did not finish");
     if (m_demoOverlay == "thread-cycle" && m_demoInteractionStep != 10)
       throw std::runtime_error("Thread replay did not complete");
-    if (m_demoOverlay == "video-cycle" && m_demoInteractionStep < 11)
+    if (m_demoOverlay == "video-cycle" && m_demoInteractionStep < 14)
       throw std::runtime_error("Native video replay did not complete");
   }
 

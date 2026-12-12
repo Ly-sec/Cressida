@@ -301,7 +301,7 @@ namespace media {
               output.reset();
             }
             const bool run = playing;
-            const auto gain = muted ? 0 : volume / 100;
+            const auto gain = muted ? 0 : volume / maximumPlaybackVolume;
             const bool hasAudio = metadata->hasAudio;
             lock.unlock();
             if (hasAudio && run && !output)
@@ -394,11 +394,11 @@ namespace media {
   VideoPlayer::VideoPlayer() : m(std::make_unique<Impl>()) {}
   VideoPlayer::~VideoPlayer() { close(); }
 
-  bool VideoPlayer::open(std::shared_ptr<VideoInput> input, bool silent) {
-    return openInternal(std::move(input), false, silent);
+  bool VideoPlayer::open(std::shared_ptr<VideoInput> input, bool silent, double initialVolume) {
+    return openInternal(std::move(input), false, silent, initialVolume);
   }
   bool VideoPlayer::openAudio(std::shared_ptr<VideoInput> input, bool silent) {
-    return openInternal(std::move(input), true, silent);
+    return openInternal(std::move(input), true, silent, defaultPlaybackVolume);
   }
   bool VideoPlayer::openSound(std::shared_ptr<VideoInput> input, double volume, bool silent) {
     return openInternal(std::move(input), true, silent, volume);
@@ -410,7 +410,7 @@ namespace media {
       m->state.error = audioOnly ? "Could not initialize the sound preview." : "Could not initialize video playback.";
       return false;
     };
-    if (!input || !m->wake.valid() || !std::isfinite(volume) || volume < 0 || volume > 100)
+    if (!input || !m->wake.valid() || !std::isfinite(volume) || volume < 0 || volume > maximumPlaybackVolume)
       return fail();
     try {
       m->session = std::make_unique<Session>(m->wake, std::move(input), audioOnly, silent, volume);
@@ -486,7 +486,7 @@ namespace media {
     if (!m->session || !std::isfinite(percent))
       return;
     std::lock_guard lock(m->session->mutex);
-    m->state.volume = m->session->volume = std::clamp(percent, 0.0, 100.0);
+    m->state.volume = m->session->volume = std::clamp<double>(percent, 0, maximumPlaybackVolume);
     m->session->notify();
   }
 

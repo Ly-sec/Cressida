@@ -157,10 +157,13 @@ int main(int argc, char** argv) {
 
     const auto stream = read(argv[2]);
     auto ranges = std::make_shared<RangeInput>(stream);
-    require(player.open(ranges, silent), "Open an MP4 through bounded range reads");
+    require(player.open(ranges, silent, 0), "Open an MP4 through bounded range reads");
     require(wait([&] { return player.frame() != nullptr; }), "Range playback prerolls");
+    require(player.state().volume == 0 && !player.state().muted, "A zero starting volume survives preroll");
     player.pause(false);
     require(wait([&] { return player.state().position > .15; }), "Range playback advances");
+    require(player.state().volume == 0, "Playback respects a silent starting volume");
+    player.volume(35);
     ranges->block(true);
     require(ranges->waitForRead(), "The decoder is blocked on a media read");
     require(

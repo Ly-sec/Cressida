@@ -43,6 +43,32 @@ int main() {
   };
   try {
     {
+      const auto videoPath = std::filesystem::path(directory) / "video.json";
+      app::SessionStore store(videoPath);
+      auto preferences = store.preferences("123");
+      require(preferences.videoVolume == 25, "Video volume defaults to 25 percent");
+      for (int volume : {0, 67, 100}) {
+        preferences.videoVolume = volume;
+        store.savePreferences("123", preferences);
+        const app::SessionStore restored(videoPath);
+        require(restored.preferences("123").videoVolume == volume, "Video volume survives restart");
+        require(restored.preferences("456").videoVolume == 25, "Video volume is account scoped");
+      }
+      nlohmann::json contents;
+      auto& saved = contents["123"]["preferences"];
+      saved["theme"] = "light";
+      const std::vector<nlohmann::json> invalidVolumes{
+          -1, 101, 2.5, "invalid", true, nullptr, std::numeric_limits<std::uint64_t>::max()
+      };
+      for (const auto& invalid : invalidVolumes) {
+        saved["video_volume"] = invalid;
+        std::ofstream(videoPath) << contents;
+        const auto restored = store.preferences("123");
+        require(restored.videoVolume == 25 && restored.theme == "light", "Invalid video volume falls back locally");
+      }
+      std::filesystem::remove(videoPath);
+    }
+    {
       const auto soundsPath = std::filesystem::path(directory) / "sounds.json";
       app::SessionStore store(soundsPath);
       auto preferences = store.preferences("123");

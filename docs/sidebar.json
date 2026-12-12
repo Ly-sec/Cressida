@@ -51,7 +51,8 @@
         "label": "Servers, invites and threads"
       },
       {
-        "slug": "docs/media"
+        "slug": "docs/media",
+        "label": "Images and video playback"
       },
       {
         "slug": "docs/voice-messages"

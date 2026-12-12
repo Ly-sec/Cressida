@@ -97,6 +97,11 @@ Received video attachments can play in the native player. Use its controls to
 play, pause, seek, adjust volume, mute or enter its expanded view. Ordinary
 videos do not start automatically.
 
+Set **Default video volume** in **Settings > Text & Images** to choose how loud
+each new video starts. The slider ranges from 0% (silent) to 100% and starts at
+25%. Cressida saves this setting for your account on this device. Adjusting the
+volume or muting a video in the player affects only that video.
+
 While the player is active, **Space** toggles playback, **M** toggles mute,
 **F** toggles its expanded view or, from the expanded view, its fullscreen
 presentation and **Left / Right** seeks. **Escape** steps back out of the

@@ -9,6 +9,8 @@
 #include <vector>
 
 namespace media {
+  inline constexpr int defaultPlaybackVolume = 25, maximumPlaybackVolume = 100;
+
   // Reads occur on the playback engine's worker, never on the UI thread.
   // Implementations provide bounded random access and cancellable IO.
   class VideoInput {
@@ -21,7 +23,7 @@ namespace media {
   std::shared_ptr<VideoInput> memoryVideoInput(std::span<const std::uint8_t> bytes);
   struct VideoState {
     bool loading = false, playing = false, buffering = false, ended = false, muted = false, hasAudio = false;
-    double position = 0, duration = 0, volume = 25, speed = 1;
+    double position = 0, duration = 0, volume = defaultPlaybackVolume, speed = 1;
     int width = 0, height = 0;
     std::string error;
     bool operator==(const VideoState&) const = default;
@@ -39,7 +41,7 @@ namespace media {
     ~VideoPlayer();
     VideoPlayer(const VideoPlayer&) = delete;
     VideoPlayer& operator=(const VideoPlayer&) = delete;
-    bool open(std::shared_ptr<VideoInput> input, bool silent = false);
+    bool open(std::shared_ptr<VideoInput> input, bool silent = false, double initialVolume = defaultPlaybackVolume);
     bool openAudio(std::shared_ptr<VideoInput> input, bool silent = false);
     bool openSound(std::shared_ptr<VideoInput> input, double volume, bool silent = false);
     void close();
@@ -54,7 +56,7 @@ namespace media {
     int eventFd() const noexcept;
 
   private:
-    bool openInternal(std::shared_ptr<VideoInput> input, bool audioOnly, bool silent, double initialVolume = 25);
+    bool openInternal(std::shared_ptr<VideoInput> input, bool audioOnly, bool silent, double initialVolume);
     struct Impl;
     std::unique_ptr<Impl> m;
   };

@@ -89,6 +89,7 @@ namespace app {
       int maximum;
     };
     const Number numbers[] = {
+        {"video_volume:", &Preferences::videoVolume, media::maximumPlaybackVolume},
         {"saturation:", &Preferences::saturation, 100},
         {"corner_radius:", &Preferences::cornerRadius, Style::cornerRadiusMaximumPercent},
         {"spoiler_mode:", &Preferences::spoilerMode, 2},

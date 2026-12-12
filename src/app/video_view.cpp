@@ -9,6 +9,7 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <linux/input-event-codes.h>
 #include <stdexcept>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -56,7 +57,7 @@ namespace app {
     if (!input)
       return;
     m_videoSource = source;
-    m_videoPlayRequested = m_video.open(std::move(input), m_demo); // Only reached from the explicit Play action.
+    m_videoPlayRequested = m_video.open(std::move(input), m_demo, m_preferences.videoVolume);
     m_window.invalidate();
   }
   void ClientApplication::drawVideo(
@@ -354,6 +355,7 @@ namespace app {
     if (m_demoInteractionStep == 0) {
       click(Action::PlayVideo);
       require(!m_videoSource.empty(), "Clicking play must open the video");
+      require(state.volume == media::defaultPlaybackVolume, "New accounts start videos at the default volume");
     } else if (m_demoInteractionStep == 1) {
       require(state.error.empty(), "Native video must load successfully");
       if (state.loading || state.width == 0 || state.height == 0 || !state.playing || state.position <= 0) {
@@ -417,7 +419,7 @@ namespace app {
     } else if (m_demoInteractionStep == 9) {
       require(state.muted, "Native mute button works");
       m_window.key({XKB_KEY_Escape});
-    } else {
+    } else if (m_demoInteractionStep == 10) {
       require(!m_videoExpanded && !m_videoSource.empty(), "Collapse retains the playing video");
       if (m_window.fullscreen() != m_videoPreviousFullscreen) {
         m_window.invalidate();
@@ -425,6 +427,34 @@ namespace app {
       }
       closeVideo();
       require(!m_video.state().playing && m_videoSource.empty(), "Close releases playback state");
+      require(m_preferences.videoVolume == media::defaultPlaybackVolume, "Player changes stay local to the video");
+      openSettings();
+      selectSettingsPage("text");
+    } else if (m_demoInteractionStep == 11) {
+      const auto slider = m_widgets.at("user-account-slider:local:video_volume");
+      float x = 0, y = 0;
+      Node::mapToScene(slider, slider->width() / 2, slider->height() / 2, x, y);
+      y += m_window.titlebarHeight() - layout::Window::titlebarHeight;
+      m_window.motion(x, y);
+      m_window.click(x, y, BTN_LEFT);
+      m_window.motion(x + slider->width(), y);
+      m_window.released();
+      require(m_preferences.videoVolume == media::maximumPlaybackVolume, "Video volume slider reaches full volume");
+      activate({.action = Action::CloseSettings});
+    } else if (m_demoInteractionStep == 12) {
+      click(Action::PlayVideo);
+      require(!m_videoSource.empty() && state.volume == media::maximumPlaybackVolume, "Use the saved volume on open");
+    } else {
+      require(state.error.empty(), "The reopened video must load successfully");
+      if (!state.playing || state.position <= 0) {
+        m_window.invalidate();
+        return;
+      }
+      require(
+          state.volume == media::maximumPlaybackVolume && !state.muted,
+          "A fresh playback uses the configured volume and discards the previous mute"
+      );
+      closeVideo();
       std::clog << "Offline native video replay passed\n";
       m_window.close();
     }

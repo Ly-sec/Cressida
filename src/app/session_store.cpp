@@ -262,6 +262,11 @@ namespace app {
       if (const auto at = value.find("show_dm_profile"); at != value.end() && at->is_boolean())
         result.showDmProfile = at->get<bool>();
       result.autoplayGifs = value.value("autoplay_gifs", true);
+      if (const auto volume = value.find("video_volume"); volume != value.end()
+          && volume->is_number_integer()
+          && volume->get<double>() >= 0
+          && volume->get<double>() <= media::maximumPlaybackVolume)
+        result.videoVolume = volume->get<int>();
       result.emojiImageLinks = value.value("emoji_image_links", false);
       if (const auto at = value.find("reply_mention"); at != value.end() && at->is_boolean())
         result.replyMention = at->get<bool>();
@@ -504,6 +509,7 @@ namespace app {
           {"show_members", preferences.showMembers},
           {"show_dm_profile", preferences.showDmProfile},
           {"autoplay_gifs", preferences.autoplayGifs},
+          {"video_volume", std::clamp(preferences.videoVolume, 0, media::maximumPlaybackVolume)},
           {"emoji_image_links", preferences.emojiImageLinks},
           {"reply_mention", preferences.replyMention},
           {"randomize_media_filenames", preferences.randomizeMediaFilenames},

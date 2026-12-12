@@ -2,6 +2,7 @@
 #include "app/layout_metrics.h"
 #include "app/notification_sounds.h"
 #include "app/window_controls.h"
+#include "media/video_player.h"
 #include "rpc/activity.h"
 #include "voice/audio.h"
 #include "voice/video_codec.h"
@@ -20,6 +21,7 @@ namespace app {
     bool compact = false, showEmbeds = true, showImages = true;
     bool showMembers = true, showDmProfile = true;
     bool autoplayGifs = true;
+    int videoVolume = media::defaultPlaybackVolume;
     bool emojiImageLinks = false;
     bool replyMention = false;
     bool roleColors = true, animateRoleColors = true;

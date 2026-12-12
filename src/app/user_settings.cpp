@@ -62,7 +62,7 @@ namespace app {
         {"appearance", "Appearance", "APP SETTINGS", "font family text size theme scale compact"},
         {"accessibility", "Accessibility", "APP SETTINGS"},
         {"voice", "Voice & Video", "APP SETTINGS"},
-        {"text", "Text & Images", "APP SETTINGS"},
+        {"text", "Text & Images", "APP SETTINGS", "default video volume playback"},
         {"notifications", "Notifications", "APP SETTINGS"},
         {"keybinds", "Keybinds", "APP SETTINGS"},
         {"language", "Language", "APP SETTINGS"},
@@ -1165,6 +1165,11 @@ namespace app {
       toggle(
           "Automatically play GIFs", m_preferences.autoplayGifs, "autoplay_gifs",
           "Play visible GIFs while this window is focused. When disabled, hover a GIF to play it."
+      );
+      localSlider(
+          "Default video volume", "video_volume",
+          "Choose the starting volume for videos in chat. Changes in the player apply only to the current video.",
+          m_preferences.videoVolume, 0, media::maximumPlaybackVolume, "%"
       );
       section("Messages");
       toggle(

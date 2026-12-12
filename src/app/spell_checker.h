@@ -9,7 +9,7 @@
 namespace app {
   struct SpellingPreferences {
     static constexpr std::size_t maxLanguages = 5, maxWords = 128, maxWordBytes = 64;
-    bool enabled = true;
+    bool enabled = false;
     std::set<std::string> languages, words;
   };
 
@@ -35,13 +35,12 @@ namespace app {
     void configure(const SpellingPreferences& preferences);
     Languages languages() const;
     struct Download {
-      std::string language, status;
+      std::string language;
       bool pending = false;
     };
     void fetchMissing();
-    void download(const std::string& language);
+    void retryMissing();
     Download downloadStatus() const;
-    std::string takeInstalled();
     void ignore(const std::string& word);
     std::shared_ptr<const SpellingResult> check(const std::string& field, const std::string& source);
     std::optional<std::vector<std::string>> suggestions(const std::string& word);

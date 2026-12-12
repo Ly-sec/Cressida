@@ -200,8 +200,7 @@ namespace app {
     std::size_t generation = 0;
     bool reload = false, changed = false;
     Download transfer;
-    std::string installed, missing;
-    bool attempted = false;
+    std::set<std::string> missing, attempted;
     bool downloading = false;
     std::jthread downloader;
     std::jthread thread{[this](std::stop_token stop) { run(stop); }};
@@ -219,29 +218,24 @@ namespace app {
       ready.notify_one();
     }
 
-    void startDownload(const std::string& language, bool automatic) {
-      if (!settings
-          || downloading
-          || !installed.empty()
-          || std::ranges::contains(languages.available, language)
-          || !std::ranges::contains(spelling::catalogue(), language, &spelling::Dictionary::language))
+    void startDownload() {
+      if (!settings || !settings->enabled || downloading)
         return;
+      const auto next = std::ranges::find_if(missing, [&](const auto& code) { return !attempted.contains(code); });
+      if (next == missing.end())
+        return;
+      const auto language = *next;
       downloading = true;
-      attempted = true;
-      transfer = {language, "Downloading " + language + "…", true};
-      downloader = std::jthread([worker = this, language, automatic](std::stop_token stop) {
+      attempted.insert(language);
+      transfer = {language, true};
+      downloader = std::jthread([worker = this, language](std::stop_token stop) {
         const bool success = spelling::downloadDictionary(language, stop);
         std::lock_guard guard(worker->mutex);
         worker->downloading = false;
         if (!stop.stop_requested()) {
-          worker->transfer.pending = false;
-          if (success) {
-            worker->transfer.status = "Installed " + language + ".";
-            if (!automatic)
-              worker->installed = language;
+          worker->transfer = {};
+          if (success)
             worker->invalidate(true);
-          } else
-            worker->transfer.status = "Could not install " + language + ". Select it again to retry.";
         }
         worker->changed = true;
         (void)worker->wake.signal();
@@ -266,16 +260,20 @@ namespace app {
           lock.unlock();
           engines.clear();
           Languages next;
-          std::string preferred;
+          std::set<std::string> needed;
           if (preferences) {
             const auto paths = discover();
             const auto selected = preferences->languages.empty() ? automaticLanguage(paths) : preferences->languages;
-            if (preferences->enabled && selected.empty()) {
+            if (preferences->enabled) {
               Dictionaries choices;
               for (const auto& pack : spelling::catalogue())
                 choices.emplace(pack.language, fs::path{});
-              if (auto match = automaticLanguage(choices); !match.empty())
-                preferred = *match.begin();
+              if (selected.empty())
+                needed = automaticLanguage(choices);
+              else
+                for (const auto& code : selected)
+                  if (!paths.contains(code) && choices.contains(code))
+                    needed.insert(code);
             }
             for (const auto& [name, aff] : paths) {
               next.available.push_back(name);
@@ -292,7 +290,7 @@ namespace app {
           lock.lock();
           if (reload)
             continue;
-          missing = std::move(preferred);
+          missing = std::move(needed);
           languages = std::move(next);
         } else if (!word.empty() && !candidates) {
           const auto requested = word;
@@ -338,8 +336,7 @@ namespace app {
   void SpellChecker::reset() {
     std::lock_guard lock(m_worker->mutex);
     m_worker->downloader.request_stop();
-    m_worker->installed.clear();
-    m_worker->attempted = false;
+    m_worker->attempted.clear();
     m_worker->transfer = {};
     m_worker->settings.reset();
     m_worker->ignored.clear();
@@ -351,9 +348,9 @@ namespace app {
     const auto& previous = m_worker->settings;
     const bool load =
         !previous || previous->enabled != preferences.enabled || previous->languages != preferences.languages;
-    if (!preferences.enabled && m_worker->downloading) {
+    if (load) {
       m_worker->downloader.request_stop();
-      m_worker->attempted = false;
+      m_worker->attempted.clear();
       m_worker->transfer = {};
     }
     m_worker->settings = preferences;
@@ -367,23 +364,25 @@ namespace app {
 
   void SpellChecker::fetchMissing() {
     std::lock_guard lock(m_worker->mutex);
-    if (!m_worker->attempted && !m_worker->missing.empty())
-      m_worker->startDownload(m_worker->missing, true);
+    m_worker->startDownload();
   }
 
-  void SpellChecker::download(const std::string& language) {
+  void SpellChecker::retryMissing() {
     std::lock_guard lock(m_worker->mutex);
-    m_worker->startDownload(language, false);
+    if (!m_worker->downloading) {
+      m_worker->attempted.clear();
+      m_worker->startDownload();
+    }
   }
 
   SpellChecker::Download SpellChecker::downloadStatus() const {
     std::lock_guard lock(m_worker->mutex);
-    return m_worker->transfer;
-  }
-
-  std::string SpellChecker::takeInstalled() {
-    std::lock_guard lock(m_worker->mutex);
-    return std::exchange(m_worker->installed, {});
+    if (m_worker->transfer.pending)
+      return m_worker->transfer;
+    for (const auto& language : m_worker->missing)
+      if (m_worker->attempted.contains(language))
+        return {language, false};
+    return {};
   }
 
   void SpellChecker::ignore(const std::string& word) {

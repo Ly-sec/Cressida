@@ -1191,79 +1191,99 @@ namespace app {
       const auto languages = m_spellChecker.languages();
       const auto& spelling = m_preferences.spelling;
       const auto& selected = spelling.languages;
-      std::string status = "Underline misspelled words in drafts and message edits.";
-      if (languages.available.empty())
-        status = "No dictionary found. Choose a download below or install a system dictionary.";
-      else if (spelling.enabled && languages.active.empty())
-        status = "No matching dictionary. Choose an installed language below.";
-      else if (selected.empty() && !languages.active.empty())
-        status = "Checking locally in your system language (" + languages.active.front() + ").";
-      if (!m_demo && spelling.languages.empty()) {
-        if (m_spellChecker.downloadStatus().pending)
-          status = m_spellChecker.downloadStatus().status;
-        else
-          status += " Missing system dictionaries download automatically from GitHub when available.";
-      }
+      const auto transfer = m_spellChecker.downloadStatus();
+      std::map<std::string, std::string> labels;
+      for (const auto& pack : spelling::catalogue())
+        labels.emplace(pack.language, pack.name);
+      for (const auto& code : languages.available)
+        labels.try_emplace(code, code);
+      for (const auto& code : selected)
+        labels.try_emplace(code, code);
+      const auto installed = [&](const std::string& code) { return std::ranges::contains(languages.available, code); };
+      std::string status = "Underline possible mistakes in drafts and message edits.";
+      if (transfer.pending)
+        status = "Downloading " + labels.at(transfer.language) + "…";
+      else if (spelling.enabled && !languages.active.empty()) {
+        status = "Checking locally in ";
+        for (const auto& code : languages.active) {
+          if (code != languages.active.front())
+            status += ", ";
+          status += labels.at(code);
+        }
+        status += ".";
+      } else if (spelling.enabled && transfer.language.empty())
+        status = "No matching dictionary is active. Choose a language below.";
       toggle("Spell check", spelling.enabled, "spell_check", status);
       const auto saveSpelling = [this] {
         m_spellChecker.configure(m_preferences.spelling);
         savePreferences();
-        m_window.invalidate();
       };
-      for (const auto& language : selected) {
-        form.toggle(
-            "spelling:" + language, language,
-            std::ranges::contains(languages.available, language) ? "Use this dictionary." : "Dictionary unavailable.",
-            true, [this, language, saveSpelling](bool) {
-              m_preferences.spelling.languages.erase(language);
-              saveSpelling();
-            }
-        );
+      std::vector<std::string> codes{""}, names{"System language"};
+      std::vector<std::string> additions{""}, extraNames{"Choose language"};
+      std::size_t current = 0;
+      std::vector<std::pair<std::string, std::string>> sorted;
+      for (const auto& [code, name] : labels)
+        sorted.emplace_back(name, code);
+      std::ranges::sort(sorted);
+      for (const auto& [name, code] : sorted) {
+        const auto label = installed(code) ? name
+                                           : name
+                + (std::ranges::contains(spelling::catalogue(), code, &spelling::Dictionary::language)
+                       ? " (download)"
+                       : " (unavailable)");
+        if (selected.contains(code))
+          current = codes.size();
+        else {
+          additions.push_back(code);
+          extraNames.push_back(label);
+        }
+        codes.push_back(code);
+        names.push_back(label);
       }
-      std::vector<std::string> options{"Choose language"};
-      for (const auto& language : languages.available)
-        if (!selected.contains(language))
-          options.push_back(language);
-      if (options.size() > 1)
-        form.choose(
-            "spell-language", "Add language",
-            "Choose up to five dictionaries. Remove all selections to use your system language.", options, 0,
-            [this, options, saveSpelling](std::size_t index) {
-              auto& chosen = m_preferences.spelling.languages;
-              if (index && index < options.size() && chosen.size() < SpellingPreferences::maxLanguages) {
-                chosen.insert(options[index]);
+      if (selected.size() > 1) {
+        current = names.size();
+        names.emplace_back("Multiple languages");
+      }
+      form.choose(
+          "spell-language", "Spell check language",
+          "Choose a language for this account. With spell check on, missing dictionaries download from GitHub when "
+          "available.",
+          std::move(names), current, [this, codes, saveSpelling](std::size_t index) {
+            if (index >= codes.size())
+              return;
+            auto& chosen = m_preferences.spelling.languages;
+            chosen.clear();
+            if (index)
+              chosen.insert(codes[index]);
+            saveSpelling();
+          }
+      );
+      if (selected.size() > 1)
+        for (const auto& code : selected) {
+          form.toggle(
+              "spelling:" + code, labels.at(code), "Turn off to remove this language.", true,
+              [this, code, saveSpelling](bool) {
+                m_preferences.spelling.languages.erase(code);
                 saveSpelling();
               }
-            },
-            selected.size() < SpellingPreferences::maxLanguages
-        );
-      if (!m_demo) {
-        const auto transfer = m_spellChecker.downloadStatus();
-        std::vector<std::string> packs{"Choose a dictionary"};
-        std::vector<std::string> codes{""};
-        for (const auto& pack : spelling::catalogue()) {
-          if (std::ranges::contains(languages.available, pack.language))
-            continue;
-          packs.emplace_back(pack.name);
-          codes.emplace_back(pack.language);
-        }
-        if (packs.size() > 1) {
-          std::string description = "Choosing a language downloads its Hunspell dictionary from GitHub and selects it. "
-                                    "Only dictionary files are requested.";
-          if (!transfer.status.empty())
-            description += " " + transfer.status;
-          form.choose(
-              "spell-download", "Download dictionary", description, std::move(packs), 0,
-              [this, codes](std::size_t index) {
-                if (index && index < codes.size()) {
-                  m_spellChecker.download(codes[index]);
-                  m_window.invalidate();
-                }
-              },
-              !transfer.pending && selected.size() < SpellingPreferences::maxLanguages
           );
         }
-      }
+      if (!selected.empty() && selected.size() < SpellingPreferences::maxLanguages && additions.size() > 1)
+        form.choose(
+            "spell-add", "Add language", "Check up to five languages together.", std::move(extraNames), 0,
+            [this, additions, saveSpelling](std::size_t index) {
+              auto& chosen = m_preferences.spelling.languages;
+              if (index && index < additions.size() && chosen.size() < SpellingPreferences::maxLanguages) {
+                chosen.insert(additions[index]);
+                saveSpelling();
+              }
+            }
+        );
+      if (!transfer.pending && !transfer.language.empty())
+        rowAction(
+            actionRow("Dictionary download failed", "Could not install " + labels.at(transfer.language) + "."),
+            Action::Preference, "spell_retry", "Retry"
+        );
       if (!spelling.words.empty()) {
         std::vector<std::string> words{"Choose word"};
         words.insert(words.end(), spelling.words.begin(), spelling.words.end());

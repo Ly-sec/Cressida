@@ -3,6 +3,10 @@ title: Spell check
 description: Correct spelling in a draft and choose local Hunspell dictionaries.
 ---
 
+Spell check is off by default for each account. To turn it on, right-click the
+composer and select **Spell Check**, or go to **Settings > Text & Images >
+Spelling**. Automatic dictionary downloads only start when spell check is on.
+
 Cressida underlines possible spelling mistakes in red as you type a message or
 edit one you sent. Right-click an underlined word and choose a suggestion to
 replace just that word. Press **Ctrl+Z** to undo the correction.
@@ -19,30 +23,32 @@ Markdown markers. Drafts longer than 8,000 UTF-8 bytes are not checked.
 
 ## Choose a language
 
-Go to **Settings > Text & Images > Spelling**. By default, Cressida uses one
-installed dictionary matching your system language. If none matches and spell
-check is on, Cressida automatically downloads one matching dictionary when
-available. Choose installed dictionaries under **Add language**. You can select
-up to five dictionaries. A word is accepted if any selected dictionary
-recognizes it.
+Go to **Settings > Text & Images > Spelling** and open **Spell check language**.
+You can choose a language while spell check is off. Cressida saves the choice
+for your account and waits until you turn on spell check before downloading
+anything.
 
-Turn off a language to remove it. Remove all selections to return to automatic
-language selection.
+- **System language** uses one dictionary matching your system language.
+- Choose a specific language, such as **English (UK)**, to use it instead.
+- After choosing a specific language, use **Add language** to check up to five
+  languages together. Cressida accepts a word if any selected dictionary
+  recognizes it. Turn off individual languages to remove them.
+
+Choosing a single language or **System language** replaces the current
+selection.
 
 ## Get a dictionary
 
-When no dictionary is active, right-click the composer and select **Choose a
-dictionary…**. In **Settings > Text & Images > Spelling**, open **Download
-dictionary** and choose your language. For example, choose **English (UK)** for
-British spelling. The dictionary becomes available without restarting.
+When spell check is on, Cressida uses installed dictionaries first. It
+automatically fetches a missing system dictionary if available, or any selected
+dictionaries marked **(download)**. If no dictionary is active, right-click the
+composer and select **Choose a dictionary…** to open settings.
 
-Automatic and manual downloads contact GitHub. Cressida requests the dictionary,
-affix rules and license from the
-[Hunspell dictionary collection](https://github.com/wooorm/dictionaries). It
-verifies the files against a built-in SHA-256 checksum before installing them.
-The dictionary works offline after that. If the download fails, select the
-language under **Download dictionary** to retry. Turning off **Spell Check**
-stops automatic downloads.
+Cressida downloads the dictionary, affix rules and license from the
+[Hunspell dictionary collection on GitHub](https://github.com/wooorm/dictionaries).
+It verifies the files against a built-in SHA-256 checksum before installing
+them. The dictionary works offline without restarting. If a download fails,
+choose **Retry**. Turning off **Spell Check** stops downloads.
 
 Downloaded dictionaries are shared by accounts on this device. Removing a
 language from your selections leaves the files in place. To delete a download,

@@ -46,20 +46,22 @@ int main() {
       const auto path = std::filesystem::path(directory) / "spelling.json";
       app::SessionStore store(path);
       auto preferences = store.preferences("123");
-      require(preferences.spelling.enabled && preferences.spelling.languages.empty(), "Automatic spelling by default");
-      preferences.spelling = {.enabled = false, .languages = {"de_DE", "en_US"}, .words = {"Cressida", "Grüße"}};
+      require(
+          !preferences.spelling.enabled && preferences.spelling.languages.empty(), "Spell checking defaults to off"
+      );
+      preferences.spelling = {.enabled = true, .languages = {"de_DE", "en_US"}, .words = {"Cressida", "Grüße"}};
       store.savePreferences("123", preferences);
       const app::SessionStore restored(path);
       const auto spelling = restored.preferences("123").spelling;
       require(
-          !spelling.enabled
+          spelling.enabled
               && spelling.words == preferences.spelling.words
               && spelling.languages == preferences.spelling.languages,
           "Spelling settings survive restart"
       );
       const auto other = restored.preferences("456").spelling;
       require(
-          other.words.empty() && other.languages.empty() && other.enabled, "Spelling settings are private per account"
+          other.words.empty() && other.languages.empty() && !other.enabled, "Spelling settings are private per account"
       );
       std::filesystem::remove(path);
     }

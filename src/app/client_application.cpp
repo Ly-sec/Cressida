@@ -4802,14 +4802,6 @@ namespace app {
     if (m_spellChecker.poll()) {
       if (m_connected && !m_demo)
         m_spellChecker.fetchMissing();
-      if (auto installed = m_spellChecker.takeInstalled(); !installed.empty()) {
-        auto& spelling = m_preferences.spelling;
-        if (spelling.languages.size() < SpellingPreferences::maxLanguages) {
-          spelling.languages.insert(installed);
-          m_spellChecker.configure(spelling);
-          savePreferences();
-        }
-      }
       refreshSpellingMenu();
       m_window.invalidate();
     }

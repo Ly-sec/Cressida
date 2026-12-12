@@ -562,6 +562,7 @@ namespace app {
 
   void ClientApplication::prepareComposerEditDemo() {
     if (m_demoOverlay.ends_with("-spelling")) {
+      m_preferences.spelling.enabled = true;
       m_preferences.spelling.languages = {"zz_Cressida"};
       m_spellChecker.configure(m_preferences.spelling);
     }
@@ -951,8 +952,9 @@ namespace app {
         require(m_drafts.at(m_channelId) == "hello 👋 wrold", "Undo restores the typo in one edit");
         m_window.close();
       } else {
+        require(!m_preferences.spelling.enabled, "Spell checking starts off");
         menuClick(ToggleSpelling);
-        require(!m_preferences.spelling.enabled, "The input menu can disable checking");
+        require(m_preferences.spelling.enabled, "The input menu can enable checking");
       }
       std::clog << "Offline composer formatting, preview, quotes, emoji shortcodes, undo, clipboard and composition "
                    "replay passed\n";

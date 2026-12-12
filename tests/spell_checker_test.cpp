@@ -70,6 +70,16 @@ int main() {
     SpellChecker checker;
     SpellingPreferences preferences;
     checker.configure(preferences);
+    waitFor(checker, [&] { return !checker.languages().available.empty(); });
+    checker.fetchMissing();
+    require(
+        checker.languages().active.empty()
+            && checker.downloadStatus().language.empty()
+            && !checker.check("composer", "wrold Hello"),
+        "A new account neither checks drafts nor requests dictionaries"
+    );
+    preferences.enabled = true;
+    checker.configure(preferences);
     waitFor(checker, [&] { return !checker.languages().active.empty(); });
     checker.fetchMissing();
     require(checker.downloadStatus().language.empty(), "A local match never triggers a download");
@@ -86,6 +96,18 @@ int main() {
     });
     require(std::ranges::contains(*suggestions, "world"), "Hunspell suggests the transposed word");
 
+    preferences.languages = {"xx_XX"};
+    checker.configure(preferences);
+    require(
+        check(checker, "Grüße hello") == std::vector<std::string>{"hello"},
+        "An explicit language replaces the automatic dictionary"
+    );
+    preferences.languages.clear();
+    checker.configure(preferences);
+    require(
+        check(checker, "Grüße hello") == std::vector<std::string>{"Grüße"},
+        "Returning to the system language restores the matching dictionary"
+    );
     preferences.languages = {"zz_ZZ", "xx_XX"};
     checker.configure(preferences);
     waitFor(checker, [&] { return checker.languages().active.size() == preferences.languages.size(); });
@@ -104,7 +126,7 @@ int main() {
     require(check(checker, "world").empty(), "Rapid edits discard stale results");
     require(!checker.check("composer", std::string(maximumComposerBytes + 1, 'a')), "Oversized drafts stay plain");
     checker.reset();
-    checker.configure({});
+    checker.configure({.enabled = true});
     require(check(checker, "Cressida wrold").size() == 2, "Account reset clears private words");
     preferences.enabled = false;
     checker.configure(preferences);

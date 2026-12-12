@@ -29,6 +29,7 @@
 #include <iterator>
 #include <map>
 #include <stdexcept>
+#include <wayland-client-protocol.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 namespace {
@@ -181,6 +182,26 @@ namespace {
         requireStableInputLayout(field, renderer, "Returning to the last line settles vertical scrolling");
         if (field.textInputState().cursor != static_cast<std::int32_t>(field.value().size()))
           throw std::runtime_error("Moving to the last line retains the final text offset");
+
+        field.setValue("One\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine\nTen\nEleven\nTwelve");
+        field.layout(renderer);
+        const auto wheelNotch = [&] {
+          return field.inputArea()->dispatchAxis(
+              0, 0, WL_POINTER_AXIS_VERTICAL_SCROLL, WL_POINTER_AXIS_SOURCE_WHEEL, 10, 1, 120, 1
+          );
+        };
+        const auto beforeWheel = field.textInputState();
+        field.inputArea()->dispatchFocusLoss();
+        if (wheelNotch() || field.textInputState().cursorRectY != beforeWheel.cursorRectY)
+          throw std::runtime_error("An unfocused multiline input leaves wheel events to its parent");
+        field.inputArea()->dispatchFocusGain();
+        settleDeferredCalls();
+        if (!wheelNotch())
+          throw std::runtime_error("A focused multiline input handles a wheel notch");
+        const auto afterWheel = field.textInputState();
+        if (afterWheel.cursor != beforeWheel.cursor
+            || std::abs(afterWheel.cursorRectY - beforeWheel.cursorRectY - 3 * beforeWheel.cursorRectHeight) > 2)
+          throw std::runtime_error("Ordinary multiline inputs retain three-line wheel steps without moving the caret");
 
         field.setFrameSize(Style::controlHeightLg * 2, composerHeight);
         field.setValue("A long paragraph wraps across several rows while the caret follows its final word.");

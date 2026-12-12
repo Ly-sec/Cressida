@@ -54,6 +54,7 @@ namespace app {
     bool active() const;
     bool shiftPressed() const;
     bool preciseScroll() const;
+    float scrollWheelDetents() const;
     int eventFd() const;
     bool dispatch();
     float titlebarHeight() const;

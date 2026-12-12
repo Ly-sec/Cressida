@@ -9,19 +9,11 @@
 namespace app {
   namespace {
     const std::map<std::string, std::string> defaultShortcuts = {
-        {"settings", "Ctrl+comma"},
-        {"search", "Ctrl+f"},
-        {"inbox", "Ctrl+i"},
-        {"jump_latest", "Ctrl+End"},
-        {"toggle_members", "Ctrl+u"},
-        {"push_to_talk", "Ctrl+Shift+space"},
-        {"next_channel", "Alt+Down"},
-        {"previous_channel", "Alt+Up"},
-        {"next_server", "Ctrl+Alt+Down"},
-        {"previous_server", "Ctrl+Alt+Up"},
-        {"zoom_in", "Ctrl+equal"},
-        {"zoom_out", "Ctrl+minus"},
-        {"zoom_reset", "Ctrl+0"}
+        {"settings", "Ctrl+comma"},         {"search", "Ctrl+f"},           {"inbox", "Ctrl+i"},
+        {"jump_latest", "Ctrl+End"},        {"toggle_members", "Ctrl+u"},   {"push_to_talk", "Ctrl+Shift+space"},
+        {"next_channel", "Alt+Down"},       {"previous_channel", "Alt+Up"}, {"next_server", "Ctrl+Alt+Down"},
+        {"previous_server", "Ctrl+Alt+Up"}, {"zoom_in", "Ctrl+equal"},      {"zoom_out", "Ctrl+minus"},
+        {"zoom_reset", "Ctrl+0"},           {"close_window", "Ctrl+w"},     {"quit", "Ctrl+q"}
     };
     std::string chord(const Key& key) {
       char name[80]{};
@@ -181,6 +173,19 @@ namespace app {
       m_window.invalidate();
       return true;
     }
+    const auto pressed = chord(key);
+    for (const auto& [name, fallback] : defaultShortcuts) {
+      if (name != "close_window" && name != "quit")
+        continue;
+      const auto at = m_preferences.keybinds.find(name);
+      if (pressed != (at == m_preferences.keybinds.end() ? fallback : at->second))
+        continue;
+      if (name == "quit")
+        trayEvent({.command = TrayCommand::Close});
+      else
+        m_window.requestClose();
+      return true;
+    }
     if (!m_connected
         || userAccountDialogOpen()
         || !m_dialogKind.empty()
@@ -188,7 +193,6 @@ namespace app {
         || m_selectRequest
         || !m_viewImage.empty())
       return false;
-    const auto pressed = chord(key);
     for (const auto& [name, fallback] : defaultShortcuts) {
       const auto at = m_preferences.keybinds.find(name);
       if (pressed != (at == m_preferences.keybinds.end() ? fallback : at->second))

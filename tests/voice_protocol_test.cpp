@@ -50,11 +50,20 @@ int main() {
             && endpoint("wss://voice-test.discord.gg/") == "wss://voice-test.discord.gg/?v=8",
         "Voice endpoints use the fixed TLS protocol version"
     );
+    require(
+        endpoint("snam.discord.media:443/1234567890123456789")
+                == "wss://snam.discord.media:443/1234567890123456789/?v=8"
+            && endpoint("wss://weu.discord.media/1234567890123456789/")
+                == "wss://weu.discord.media/1234567890123456789/?v=8",
+        "Regional voice endpoints preserve the numeric routing path"
+    );
     for (const auto* bad :
          {"", "ws://voice.discord.media", "voice.discord.media.evil.test", "voice.discord.media@evil.test",
           "voice.discord.media/path", "voice.discord.media/?token=secret", "127.0.0.1", "voice.discord.media:0",
-          "voice.discord.media:65536", "voice.discord.media:-1", "voice.discord.media:443/../",
-          "voice.discord.media\n"})
+          "voice.discord.media:65536", "voice.discord.media:-1", "voice.discord.media:443/../", "voice.discord.media\n",
+          "voice.discord.media//", "voice.discord.media/123/456", "voice.discord.media/123?token=secret",
+          "voice.discord.media/123#fragment", "voice.discord.media/%31", "voice.discord.media@evil.test/123",
+          "voice.discord.media.evil.test/123"})
       require(!endpoint(bad), "Untrusted endpoints cannot redirect voice credentials");
     Json wire{{"ssrc", 123}, {"ip", "127.0.0.1"}, {"port", 54321}, {"modes", Json::array({transportMode})}};
     const auto remote = ready(wire);

@@ -214,6 +214,7 @@ namespace app {
     if (!focused) {
       stopVoiceMessagePlayback();
       stopVoiceMessageRecording();
+      clearPollHover();
       m_reactorHoverTimer.stop();
       m_hoverReactionKey.clear();
       m_reactionTooltip.reset();

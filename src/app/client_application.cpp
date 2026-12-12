@@ -1348,6 +1348,7 @@ namespace app {
     const float w = m_window.width(),
                 h = m_window.height() + layout::Window::titlebarHeight - m_window.titlebarHeight();
     m_tooltip.clear();
+    m_pollHoverSeen = false;
     if (!m_emojiMenu && m_emojiOpened)
       closeEmojiPicker();
     m_gifTargets.clear();
@@ -2882,7 +2883,9 @@ namespace app {
               if (editing)
                 drawMessageEdit(*messageContent, 50, bodyY, textWidth);
               else {
-                drawPollCard(*messageContent, message, layout, layout::Chat::authorGutter, bodyY);
+                drawPollCard(
+                    *messageContent, message, layout, layout::Chat::authorGutter, bodyY, content->x(), messageHovered
+                );
                 drawVoiceMessage(*messageContent, message, layout, layout::Chat::authorGutter, bodyY);
                 m_messageText[message.id] = layout.plainText;
                 m_hits.push_back({left + 74, top + bodyY, textWidth, layout.height, Action::SelectMessage, message.id});
@@ -3847,6 +3850,8 @@ namespace app {
       m_pointerX = pointer.first;
       m_pointerY = pointer.second;
     }
+    if (!m_pollHoverSeen)
+      clearPollHover();
     updateReactionHover();
     if (!startupCovered()) {
       if (voiceVolumeCovered) {

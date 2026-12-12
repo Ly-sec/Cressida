@@ -64,6 +64,7 @@
 #include <chrono>
 #include <map>
 #include <set>
+#include <span>
 
 class Input;
 class TextClipboard;
@@ -627,12 +628,37 @@ namespace app {
     static constexpr int forwardReplayFrames = 18;
     void drawPollDialog(Node& root, float width, float height);
     void submitPoll();
-    void drawPollCard(Node& parent, const api::Message& message, const MessageLayout& body, float x, float y);
+    void drawPollCard(
+        Node& parent, const api::Message& message, const MessageLayout& body, float x, float y, float timelineX,
+        bool messageHovered
+    );
+    struct PollVoterKey {
+      std::string channel, message;
+      int answer;
+      auto operator<=>(const PollVoterKey&) const = default;
+    };
+    struct PollVoterPage {
+      std::uint64_t revision;
+      int votes;
+      std::chrono::steady_clock::time_point requested;
+      bool pending;
+      std::vector<api::PollVoter> users;
+    };
+    std::map<PollVoterKey, PollVoterPage> m_pollVoters;
+    std::optional<PollVoterKey> m_pollHover;
+    Timer m_pollHoverTimer;
+    std::uint64_t m_pollVoterSerial = 0;
+    bool m_pollHoverSeen = false;
+    void hoverPollAnswer(const PollVoterKey& key, int votes, layout::Frame bounds);
+    void clearPollHover();
+    void invalidatePollVoters(
+        const std::string& channel, const std::string& message, std::span<const api::PollVote> votes = {}
+    );
     void
     pollVote(const std::string& channel, const std::string& message, std::optional<int> answer, bool submit = false);
     bool pollResult(const api::Event& event);
     void demoPollStep();
-    static constexpr int pollReplayFrames = 17;
+    static constexpr int pollReplayFrames = 23;
     struct PollEditor {
       api::PollDraft draft;
       std::string channel;

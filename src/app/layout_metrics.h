@@ -67,6 +67,9 @@ namespace app::layout {
     static constexpr float emojiWidth = Style::glyphSizeMedium + Style::spaceSm;
     static constexpr float rowMinimum = Style::controlHeightLg;
     static constexpr float line = Style::fontSizeBody + Style::spaceSm;
+    static Frame result(const Frame& row) {
+      return {row.x + row.width - resultWidth, row.y, resultWidth - gap, row.height};
+    }
   };
   struct PollCardFrames {
     Frame card, question, subtitle, status, results, vote;

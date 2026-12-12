@@ -6,6 +6,7 @@
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <set>
+#include <utility>
 
 namespace api {
   namespace {
@@ -24,6 +25,28 @@ namespace api {
     }
     bool nonblank(const std::string& value) { return value.find_first_not_of(" \t\r\n") != std::string::npos; }
   } // namespace
+  std::optional<std::vector<PollVoter>> parsePollVoters(const nlohmann::json& value) {
+    const auto users = value.find("users");
+    if (users == value.end() || !users->is_array() || users->size() > pollVoterPreviewLimit)
+      return {};
+    constexpr std::size_t nameLimit = 32;
+    std::vector<PollVoter> voters;
+    for (const auto& user : *users) {
+      auto id = text(user, "id", 20);
+      auto name = text(user, "global_name", nameLimit);
+      if (!nonblank(name))
+        name = text(user, "username", nameLimit);
+      if (!validSnowflake(id)
+          || id.front() == '0'
+          || std::ranges::contains(voters, id, &PollVoter::id)
+          || !nonblank(name)
+          || utf8Length(name) > nameLimit
+          || std::ranges::any_of(name, [](unsigned char ch) { return ch < ' '; }))
+        return {};
+      voters.push_back({std::move(id), std::move(name)});
+    }
+    return voters;
+  }
   std::optional<Poll> parsePoll(const nlohmann::json& value) {
     if (!value.is_object()
         || !value.contains("question")

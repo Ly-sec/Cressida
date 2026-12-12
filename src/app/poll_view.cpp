@@ -23,6 +23,9 @@ namespace app {
   namespace {
     constexpr std::array pollDurations{1, 4, 8, 24, 72, 168, api::pollMaximumDuration};
     constexpr std::size_t maximumPollUiStates = 512;
+    constexpr std::size_t maximumVoterPreviews = 64;
+    constexpr auto voterHoverDelay = std::chrono::milliseconds(200);
+    constexpr auto voterPreviewLifetime = std::chrono::seconds(30);
     bool ended(const api::Poll& poll) {
       const auto expiry = messageTime(poll.expiry);
       return poll.finalized || (expiry && *expiry <= std::chrono::system_clock::now());
@@ -357,8 +360,81 @@ namespace app {
     );
   }
 
+  void ClientApplication::clearPollHover() {
+    m_pollHoverTimer.stop();
+    m_pollHover.reset();
+  }
+
+  void ClientApplication::invalidatePollVoters(
+      const std::string& channel, const std::string& message, std::span<const api::PollVote> votes
+  ) {
+    const auto affected = [&](const PollVoterKey& key) {
+      return key.channel == channel
+          && key.message == message
+          && (votes.empty() || std::ranges::contains(votes, key.answer, &api::PollVote::answer));
+    };
+    if (m_pollHover && affected(*m_pollHover))
+      clearPollHover();
+    std::erase_if(m_pollVoters, [&](const auto& entry) { return affected(entry.first); });
+  }
+
+  void ClientApplication::hoverPollAnswer(const PollVoterKey& key, int votes, layout::Frame bounds) {
+    m_pollHoverSeen = true;
+    const auto now = std::chrono::steady_clock::now();
+    auto page = m_pollVoters.find(key);
+    if (m_pollHover != key) {
+      m_pollHover = key;
+      if (page != m_pollVoters.end()
+          && (now - page->second.requested >= voterPreviewLifetime
+              || (!page->second.pending && page->second.users.empty()))) {
+        m_pollVoters.erase(page);
+        page = m_pollVoters.end();
+      }
+      if (!m_demo)
+        m_pollHoverTimer.start(voterHoverDelay, [this] { m_window.invalidate(); });
+    }
+    // Recheck the visible hit region on the frame after the delay before queuing a read.
+    if (m_pollHoverTimer.active())
+      return;
+    if (page == m_pollVoters.end() || page->second.votes != votes) {
+      if (page == m_pollVoters.end() && m_pollVoters.size() >= maximumVoterPreviews)
+        m_pollVoters.erase(std::ranges::min_element(m_pollVoters, {}, [](const auto& entry) {
+          return entry.second.requested;
+        }));
+      api::Interaction action{
+          .kind = api::InteractionKind::ListPollVoters,
+          .channel = key.channel,
+          .message = key.message,
+          .revision = ++m_pollVoterSerial,
+          .pollAnswers = {key.answer}
+      };
+      const bool pending = m_demo ? m_demoOverlay.starts_with("polls-cycle") : m_client.interact(action);
+      page = m_pollVoters.insert_or_assign(key, PollVoterPage{action.revision, votes, now, pending, {}}).first;
+    }
+    const auto& preview = page->second;
+    m_tooltipX = bounds.x + bounds.width / 2;
+    m_tooltipY = bounds.y;
+    if (preview.pending || preview.users.empty()) {
+      m_tooltip = preview.pending ? "Loading voters…" : "Voters unavailable.";
+      return;
+    }
+    const auto shown = std::min(preview.users.size(), static_cast<std::size_t>(votes));
+    const auto remaining = votes - shown;
+    std::string names;
+    for (std::size_t i = 0; i < shown; ++i) {
+      if (i)
+        names += i + 1 == shown && !remaining ? " and " : ", ";
+      const auto& user = preview.users[i];
+      names += user.id == m_account.id ? "You" : userName(user.id, user.name);
+    }
+    if (remaining)
+      names += (shown > 1 ? ", and " : " and ") + std::to_string(remaining) + (remaining == 1 ? " other" : " others");
+    m_tooltip = std::move(names);
+  }
+
   void ClientApplication::drawPollCard(
-      Node& parent, const api::Message& message, const MessageLayout& body, float x, float y
+      Node& parent, const api::Message& message, const MessageLayout& body, float x, float y, float timelineX,
+      bool messageHovered
   ) {
     using namespace theme;
     using P = layout::PollCard;
@@ -452,23 +528,37 @@ namespace app {
         label(parent, row.x + P::gap, center, P::emojiWidth, answer.emojiName, Style::fontSizeTitle, foreground);
       if (results) {
         const auto percent = total > 0 ? (static_cast<std::int64_t>(answer.votes) * 100 + total / 2) / total : 0;
-        const auto value = poll.resultsKnown ? std::to_string(answer.votes)
-                + (answer.votes == 1 ? " vote  " : " votes  ")
-                + std::to_string(percent)
-                + "%"
-                                             : "Unknown";
-        label(
-            parent, row.x + row.width - P::resultWidth,
-            [&] {
-              const auto metrics = m_window.target().renderer().measureText(
-                  value, Style::fontSizeDescription, FontWeight::Normal, P::resultWidth - P::gap, 1
-              );
-              return layout::Chat::centeredTextTop(
-                  row.y + row.height / 2, metrics.top, metrics.inkTop, metrics.inkBottom
-              );
-            }(),
-            P::resultWidth - P::gap, value, Style::fontSizeDescription, foreground
-        );
+        const auto count = std::to_string(answer.votes) + (answer.votes == 1 ? " vote" : " votes");
+        const auto value = poll.resultsKnown ? count + "  " + std::to_string(percent) + "%" : "Unknown";
+        const auto result = P::result(row);
+        auto& renderer = m_window.target().renderer();
+        const auto metrics =
+            renderer.measureText(value, Style::fontSizeDescription, FontWeight::Normal, result.width, 1);
+        const float textY =
+            layout::Chat::centeredTextTop(row.y + row.height / 2, metrics.top, metrics.inkTop, metrics.inkBottom);
+        label(parent, result.x, textY, result.width, value, Style::fontSizeDescription, foreground);
+        const layout::Frame bounds{timelineX + result.x, m_messageViewportTop + result.y, result.width, result.height};
+        if (messageHovered
+            && active
+            && poll.resultsKnown
+            && answer.votes > 0
+            && bounds.contains(m_pointerX, m_pointerY)
+            && message.channelId == m_channelId
+            && !m_dragMessage
+            && !m_shareOpen
+            && !settingsVisible()
+            && !startupCovered()
+            && (m_expressionFocused || m_demo)
+            && !m_messageLog.known(message.channelId, message.id)
+            && selectedCan(can::readHistory)) {
+          const auto countWidth =
+              renderer.measureText(count, Style::fontSizeDescription, FontWeight::Normal, result.width, 1).width;
+          rectangle(
+              parent, result.x, textY + metrics.inkBottom - metrics.top + Style::borderWidth,
+              std::min(result.width, countWidth), Style::borderWidth, foreground
+          );
+          hoverPollAnswer({message.channelId, message.id, answer.id}, answer.votes, bounds);
+        }
       } else
         glyph(
             parent, row.x + row.width - P::gap - Style::glyphSizeMedium, center, Style::glyphSizeMedium,
@@ -569,6 +659,20 @@ namespace app {
   }
 
   bool ClientApplication::pollResult(const api::Event& event) {
+    if (event.interaction && event.interaction->kind == api::InteractionKind::ListPollVoters) {
+      const auto& action = *event.interaction;
+      if (action.pollAnswers.size() != 1)
+        return true;
+      const auto page = m_pollVoters.find({action.channel, action.message, action.pollAnswers.front()});
+      if (page == m_pollVoters.end() || !page->second.pending || page->second.revision != action.revision)
+        return true;
+      page->second.pending = false;
+      if (event.error.empty())
+        page->second.users = event.pollVoters;
+      if (m_pollHover == page->first)
+        m_window.invalidate();
+      return true;
+    }
     if (!event.interaction
         || (event.interaction->kind != api::InteractionKind::VotePoll
             && event.interaction->kind != api::InteractionKind::RemovePollVote))
@@ -624,6 +728,29 @@ namespace app {
     };
     const std::string id = "poll:" + m_channelId + ":9601";
     const auto key = std::pair{m_channelId, std::string("9601")};
+    const PollVoterKey first{m_channelId, key.second, 4}, second{m_channelId, key.second, 9};
+    const auto hoverCount = [&](const PollVoterKey& target) {
+      auto* widget = m_widgets.at(id + ":answer:" + std::to_string(target.answer));
+      float left, top, right, bottom;
+      Node::transformedBounds(widget, left, top, right, bottom);
+      const auto count = layout::PollCard::result({left, top, right - left, bottom - top});
+      m_window.motion(count.x + count.width / 2, count.y + count.height / 2);
+    };
+    const auto reply = [&](const PollVoterKey& target, std::uint64_t revision, bool failed = false) {
+      api::Event event{.operation = api::Operation::Interaction, .resource = target.channel};
+      event.interaction = api::Interaction{
+          .kind = api::InteractionKind::ListPollVoters,
+          .channel = target.channel,
+          .message = target.message,
+          .revision = revision,
+          .pollAnswers = {target.answer}
+      };
+      if (failed)
+        event.error = "Synthetic lookup failure";
+      else
+        event.pollVoters = {{"6301", "Alice"}, {"6302", "Blair"}, {"6303", "Casey"}};
+      interactionResult(event);
+    };
     const auto pollAccess = [&](bool allowed) {
       m_roleDirectory.apply(
           {.guilds = {
@@ -700,7 +827,9 @@ namespace app {
     } else if (step == 2) {
       click(id + ":results");
       require(m_pollUi.at(key).results && !voted(*m_messages.front().poll), "Results can be viewed without voting");
+      hoverCount(first);
     } else if (step == 3) {
+      require(!m_pollHover && m_pollVoters.empty(), "A zero count cannot trigger a voter request");
       std::size_t zeroLabels = 0;
       const auto inspectResults = [&](auto&& self, const Node& node) -> void {
         if (node.type() == NodeType::Text && static_cast<const TextNode&>(node).text() == "0 votes  0%")
@@ -749,9 +878,48 @@ namespace app {
           m_messages.front().poll->answers[0].votes == 1 && m_messages.front().poll->answers[1].votes == 1,
           "Gateway-first confirmation preserves both counts"
       );
+      updateMessage(m_channelId, key.second, {.pollVotes = {{4, true, {}}, {4, true, {}}, {4, true, {}}}});
+      hoverCount(first);
+    } else if (step == 7) {
+      require(
+          m_pollHover == first && m_tooltip == "Loading voters…" && m_pollVoters.at(first).pending,
+          "Hovering a result requests only that answer"
+      );
+      reply(first, m_pollVoters.at(first).revision);
+    } else if (step == 8) {
+      require(m_tooltip == "Alice, Blair, Casey, and 1 other", "A voter preview summarizes the remaining people");
       m_messages.front().poll->expiry = "2020-01-01T00:00:00Z";
       m_messageLayouts.clear();
-    } else if (step == 7) {
+      hoverCount(second);
+    } else if (step == 9) {
+      require(m_pollHover == second && m_tooltip == "Loading voters…", "Ended poll answers have separate previews");
+      reply(second, m_pollVoters.at(second).revision, true);
+    } else if (step == 10) {
+      require(
+          m_tooltip == "Voters unavailable." && !m_pollVoters.at(second).pending,
+          "Failed previews do not retry during the same hover"
+      );
+      hoverCount(first);
+    } else if (step == 11) {
+      require(m_tooltip == "Alice, Blair, Casey, and 1 other", "Returning to the first answer reuses its voters");
+      const auto stale = m_pollVoters.at(first).revision;
+      updateMessage(m_channelId, key.second, {.pollVotes = {{4, false, {}}}});
+      reply(first, stale);
+      require(
+          !m_pollVoters.contains(first) && m_pollVoters.contains(second),
+          "Vote updates invalidate just the changed answer and fence stale replies"
+      );
+    } else if (step == 12) {
+      require(
+          m_pollHover == first && m_pollVoters.at(first).votes == 3, "The count change refreshes the active preview"
+      );
+      const auto current = m_pollVoters.at(first).revision;
+      reply(first, current - 1);
+      require(m_pollVoters.at(first).pending, "Old replies cannot complete a newer request");
+      reply(first, current);
+      m_window.motion(0, 0);
+    } else if (step == 13) {
+      require(!m_pollHover && m_tooltip.empty(), "Leaving the count hides the voter preview");
       pollVote(m_channelId, "9601", {}, true);
       require(!m_pollUi.at(key).pending, "Expired polls reject submission even through stale targets");
       pollAccess(false);
@@ -772,7 +940,7 @@ namespace app {
       );
       contextAction(Action::CreatePoll);
       require(m_pollEditor && m_dialogKind == "poll-create", "Create Poll opens its native dialog");
-    } else if (step == 8) {
+    } else if (step == 14) {
       click("poll-create:post");
       require(m_pollEditor && !m_dialogError.empty(), "Empty poll submission keeps the dialog and explains validation");
       pasteControl("poll-create:question", "Where should we go?");
@@ -787,9 +955,9 @@ namespace app {
           viewport.y + viewport.height / 2 + m_window.titlebarHeight() - layout::Window::titlebarHeight
       );
       m_window.scroll(layout::PollDialog::answerStep * 3);
-    } else if (step == 9) {
+    } else if (step == 15) {
       click("poll-create:add");
-    } else if (step == 10) {
+    } else if (step == 16) {
       require(m_pollEditor->draft.answers.size() == 3, "Adding answers grows the native form");
       pasteControl("poll-create:answer:2", "Stay here");
       pollAccess(false);
@@ -802,7 +970,7 @@ namespace app {
       m_pollEditor->draft.answers.resize(api::pollAnswerMaximum, "Another place");
       m_pollEditor->scroll = layout::PollDialog::formHeight(api::pollAnswerMaximum);
       m_focusedInput.clear();
-    } else if (step == 11) {
+    } else if (step == 17) {
       require(
           m_pollEditor->maximumScroll > 0 && m_pollEditor->scroll > 0,
           "Ten-answer forms remain scrollable in narrow windows"
@@ -841,7 +1009,7 @@ namespace app {
           !m_pollEditor && m_pendingSends.size() == 1 && m_drafts[m_channelId] == "Keep this text draft",
           "Posting stages a poll independently of the existing composer draft"
       );
-    } else if (step == 12) {
+    } else if (step == 18) {
       auto& pending = m_pendingSends.begin()->second;
       require(
           pending.preview.poll && pending.preview.poll->answers.size() == api::pollAnswerMaximum,
@@ -865,7 +1033,7 @@ namespace app {
           m_pollEditor && m_pollEditor->draft.answers.size() == api::pollAnswerMaximum && m_pendingSends.empty(),
           "Explicit restore recovers a failed poll without retrying it"
       );
-    } else if (step == 13) {
+    } else if (step == 19) {
       click("poll-create:cancel");
       require(
           !m_pollEditor && m_dialogKind.empty() && m_drafts[m_channelId] == "Keep this text draft",
@@ -875,7 +1043,7 @@ namespace app {
       m_messages.front().poll->resultsKnown = false;
       m_messageLayouts.clear();
       m_pollUi.clear();
-    } else if (step == 14) {
+    } else if (step == 20) {
       const auto original = m_channelId;
       m_channelId = "9999";
       pollVote(original, "9601", 4, true);
@@ -885,13 +1053,14 @@ namespace app {
       m_messages.front().poll->answers[0].me = false;
       m_messages.front().poll->answers[1].me = false;
       m_messageLayouts.clear();
-    } else if (step == 15) {
+    } else if (step == 21) {
       click(id + ":answer:4");
       pollVote(m_channelId, "9601", {}, true);
       deleteMessages(m_channelId, {"9601"});
+      require(m_pollVoters.empty(), "Deletion retires the voter preview cache");
       require(!m_pollUi.contains(key), "Deletion retires outstanding poll controls and pending replies");
       clearOutgoing();
-    } else if (step == 16) {
+    } else if (step == 22) {
       require(!m_pollEditor && m_pendingSends.empty(), "Poll replay leaves no active editor or pending send");
       api::PollDraft draft{.question = "Confirmed poll", .answers = {"Here", "There"}};
       require(queueOutgoing("", {}, {}, {}, false, {}, draft), "A poll can enter the normal outgoing queue");

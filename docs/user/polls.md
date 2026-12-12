@@ -21,6 +21,12 @@ Cressida shows that results are unavailable instead of treating them as zero.
 Multiple-answer polls count answer selections, so one person can contribute more
 than one vote to the total.
 
+Hover over an answer's vote count to see up to three voters and how many others
+chose that answer. This works on open and ended polls. If you haven't voted,
+choose **Show results** first. Cressida only requests names when you pause over
+a nonzero count. If the names are unavailable, move away and hover again to
+retry.
+
 A failed vote leaves the confirmed results unchanged and shows an error on the
 card. Try the action again explicitly. Cressida does not retry failed votes
 automatically.
@@ -52,9 +58,9 @@ poll form without replacing your text draft or sending automatically. Pending
 polls are kept for the current session only.
 
 Polls cannot be edited after posting. Creating separate answer-emoji badges,
-viewing voter lists, ending polls early and scheduling polls are not available.
-Native replays and protocol tests use synthetic data; they do not establish live
-interoperability.
+viewing a full voter list, ending polls early and scheduling polls are not
+available. Native replays and protocol tests use synthetic data; they do not
+establish live interoperability.
 
 See [Chat](chat.md) for composer controls and message delivery, and
 [Capabilities and FAQ](faq.md) for account-risk information.

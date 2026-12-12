@@ -1354,6 +1354,8 @@ namespace app {
     closeDialog();
     m_pendingInteractions.clear();
     m_pollUi.clear();
+    clearPollHover();
+    m_pollVoters.clear();
     m_pollTimer.stop();
     m_reactorHoverTimer.stop();
     m_reactionTooltip.reset();

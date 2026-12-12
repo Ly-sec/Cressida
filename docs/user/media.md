@@ -8,11 +8,10 @@ description:
 ## Send files and images
 
 Choose **+ > Upload Files** beside the composer to open your desktop file
-chooser. The chooser opens as a dialog of the Cressida window where the
-desktop supports it. You can also drag local files from your file manager
-onto the conversation or composer. Dropping copies them into the draft and
-keeps the original files on disk. Neither choosing nor dropping files sends
-them.
+chooser. The chooser opens as a dialog of the Cressida window where the desktop
+supports it. You can also drag local files from your file manager onto the
+conversation or composer. Dropping copies them into the draft and keeps the
+original files on disk. Neither choosing nor dropping files sends them.
 
 Documents, archives, audio, video and other nonempty files are supported. A
 draft accepts up to ten files with a combined size of 20 MiB. The service may

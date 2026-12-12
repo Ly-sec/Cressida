@@ -1,6 +1,7 @@
 #pragma once
 
 #include "api/models.h"
+#include "api/user_directory.h"
 #include "app/composer_tokens.h"
 #include "app/message_preferences.h"
 #include "app/system_message.h"
@@ -10,6 +11,13 @@
 #include <string_view>
 
 namespace app {
+  inline std::string
+  desktopMessageAvatar(const api::Message& message, const std::string& guild, const api::UserDirectory& users) {
+    if (guild.empty() || !message.webhookId.empty())
+      return message.avatar;
+    return users.memberAvatar(guild, message.authorId, message.avatar);
+  }
+
   inline std::string
   desktopMessageTitle(std::string sender, std::string_view conversation = {}, std::string_view server = {}) {
     if (conversation.empty() && server.empty())

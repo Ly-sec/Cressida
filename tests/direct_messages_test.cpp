@@ -27,6 +27,39 @@ int main() {
         app::desktopMessageTitle("Maya", {}, "Community") == "Maya (Community)",
         "Unavailable channel metadata does not create an empty channel label"
     );
+    {
+      api::UserDirectory gateway, view;
+      const std::string globalHash = "11111111111111111111111111111111";
+      const std::string memberHash = "a_22222222222222222222222222222222";
+      const auto global = "/avatars/42/" + globalHash + ".png?size=128";
+      const auto member = "/guilds/10/users/42/avatars/" + memberHash + ".png?size=128";
+      Json data{
+          {"id", "99"},
+          {"channel_id", "100"},
+          {"author", {{"id", "42"}, {"avatar", globalHash}}},
+          {"member", {{"avatar", memberHash}}}
+      };
+      const auto avatar = [&](const std::string& guild) {
+        if (guild.empty())
+          data.erase("guild_id");
+        else
+          data["guild_id"] = guild;
+        view.apply(gateway.consume("MESSAGE_CREATE", data));
+        const auto messages = api::parseMessages(Json::array({data}));
+        return app::desktopMessageAvatar(messages.front(), guild, view);
+      };
+      require(avatar("10") == member, "Notifications prefer the member avatar supplied with the message");
+      data.erase("member");
+      require(avatar("10") == member, "Omitted member data keeps the known server avatar");
+      require(avatar("20") == global && avatar("") == global, "Other servers and DMs never inherit a server avatar");
+      data["webhook_id"] = "42";
+      require(avatar("10") == global, "Webhook notifications retain the message avatar");
+      data.erase("webhook_id");
+      data["member"] = {{"avatar", nullptr}};
+      require(avatar("10") == global, "An explicit server avatar clear restores the global avatar");
+      data["author"]["avatar"] = nullptr;
+      require(avatar("10") == "/embed/avatars/0.png", "Notifications retain the default avatar fallback");
+    }
     auto channels = api::parsePrivateChannels(Json::parse(R"([
       {"id":"100","type":1,"is_message_request":true,"is_spam":false,"is_message_request_timestamp":"2026-10-18T10:30:00Z","recipients":[{"id":"42","username":"alice"}]},
       {"id":"101","type":1,"is_spam":true},

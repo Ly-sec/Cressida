@@ -803,17 +803,24 @@ namespace api {
         return member->second;
     return fallback;
   }
-  std::string UserDirectory::profileAvatar(const UserProfile& profile) const {
-    const auto& id = profile.user.id;
-    auto global = profile.globalAvatar.empty() ? profile.user.avatar : profile.globalAvatar;
-    if (const auto at = m_avatars.find(id); at != m_avatars.end())
-      global = at->second;
-    if (profile.guild.empty())
+  std::string UserDirectory::memberAvatar(
+      const std::string& guild, const std::string& user, const std::string& globalFallback,
+      const std::optional<std::string>& guildFallback
+  ) const {
+    const auto account = m_avatars.find(user);
+    const auto& global = account == m_avatars.end() ? globalFallback : account->second;
+    if (guild.empty())
       return global;
-    if (const auto guild = m_guildAvatars.find(profile.guild); guild != m_guildAvatars.end())
-      if (const auto member = guild->second.find(id); member != guild->second.end())
+    if (const auto server = m_guildAvatars.find(guild); server != m_guildAvatars.end())
+      if (const auto member = server->second.find(user); member != server->second.end())
         return member->second.empty() ? global : member->second;
-    return profile.guildAvatar && !profile.guildAvatar->empty() ? *profile.guildAvatar : global;
+    return guildFallback && !guildFallback->empty() ? *guildFallback : global;
+  }
+  std::string UserDirectory::profileAvatar(const UserProfile& profile) const {
+    return memberAvatar(
+        profile.guild, profile.user.id, profile.globalAvatar.empty() ? profile.user.avatar : profile.globalAvatar,
+        profile.guildAvatar
+    );
   }
   std::vector<Account> UserDirectory::relatedUsers() const {
     std::vector<Account> result;

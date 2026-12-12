@@ -68,6 +68,11 @@ activation or focus. Click the notification to return to Cressida. Muted
 conversations and Do Not Disturb keep their existing notification behavior. A
 hidden tray window stays hidden until you open it or click a notification.
 
+Server message notifications use the sender's avatar for that server when
+available. Otherwise, they use the sender's account avatar. Choosing **Hide
+names and messages** under **Settings > Notifications > Notification content**
+also hides the sender's avatar.
+
 Custom emoji in notification text use readable `:name:` labels because system
 notification text does not render the same way as a chat message.
 

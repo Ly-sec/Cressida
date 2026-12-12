@@ -69,6 +69,10 @@ namespace api {
     UserCustomStatus customStatus(const std::string& user) const;
     std::vector<rpc::Activity> activities(const std::string& user) const;
     UserCosmetics cosmetics(const std::string& user, const std::string& guild = {}) const;
+    std::string memberAvatar(
+        const std::string& guild, const std::string& user, const std::string& globalFallback,
+        const std::optional<std::string>& guildFallback = {}
+    ) const;
     std::string profileAvatar(const UserProfile& profile) const;
     std::optional<std::string> memberJoinedAt(
         const std::string& guild, const std::string& user, const std::optional<std::string>& fallback = {}

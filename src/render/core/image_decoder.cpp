@@ -1,5 +1,6 @@
 #include "render/core/image_decoder.h"
 
+#include "media/pixel_conversion.h"
 #include "render/core/image_orientation.h"
 
 #include <algorithm>
@@ -12,10 +13,15 @@
 #include <jxl/resizable_parallel_runner.h>
 #include <jxl/resizable_parallel_runner_cxx.h>
 #include <jxl/types.h>
+#include <optional>
 #include <utility>
 #include <vector>
 #include <webp/decode.h>
 #include <webp/demux.h>
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+}
 
 #define WUFFS_IMPLEMENTATION
 #include "wuffs-v0.4.c"
@@ -345,6 +351,71 @@ namespace {
     }
   }
 
+  // Only retry recognized still images. Feed one padded packet directly to the
+  // decoder so there is no container probing, file access or secondary input.
+  std::optional<DecodedRasterImage> recoverStillImage(const std::uint8_t* data, std::size_t size) {
+    constexpr std::size_t maxEncodedBytes = 20 * 1024 * 1024;
+    constexpr int maxEdge = 8192;
+    constexpr std::int64_t maxPixels = 16 * 1024 * 1024;
+    constexpr int rgbaBytes = 4;
+    if (size > maxEncodedBytes)
+      return {};
+    const bool jpeg = size >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF;
+    if (!jpeg && !isPng(data, size))
+      return {};
+    const auto* decoder = avcodec_find_decoder(jpeg ? AV_CODEC_ID_MJPEG : AV_CODEC_ID_PNG);
+    if (!decoder)
+      return {};
+
+    struct DecodeState {
+      AVCodecContext* codec;
+      AVPacket* packet = av_packet_alloc();
+      AVFrame* frame = av_frame_alloc();
+      AVFrame* rgba = av_frame_alloc();
+      SwsContext* scale = nullptr;
+      ~DecodeState() {
+        sws_freeContext(scale);
+        av_frame_free(&rgba);
+        av_frame_free(&frame);
+        av_packet_free(&packet);
+        avcodec_free_context(&codec);
+      }
+    } state{avcodec_alloc_context3(decoder)};
+    auto* frame = state.frame;
+    auto* rgba = state.rgba;
+    if (!state.codec || !state.packet || !frame || !rgba)
+      return {};
+    state.codec->thread_count = 1;
+    state.codec->max_pixels = maxPixels;
+    state.codec->log_level_offset = AV_LOG_MAX_OFFSET;
+    if (avcodec_open2(state.codec, decoder, nullptr) < 0 || av_new_packet(state.packet, static_cast<int>(size)) < 0)
+      return {};
+    std::memcpy(state.packet->data, data, size);
+    if (avcodec_send_packet(state.codec, state.packet) < 0 || avcodec_receive_frame(state.codec, frame) < 0)
+      return {};
+    const int width = frame->width, height = frame->height;
+    if (width <= 0 || height <= 0 || width > maxEdge || height > maxEdge || std::int64_t(width) * height > maxPixels)
+      return {};
+
+    // Let swscale write to padded rows, then pack the pixels for the renderer.
+    rgba->format = AV_PIX_FMT_RGBA;
+    rgba->width = width;
+    rgba->height = height;
+    const auto format = media::scalingFormat(static_cast<AVPixelFormat>(frame->format));
+    state.scale =
+        sws_getContext(width, height, format, width, height, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+    if (!media::rgbaColorspace(state.scale, *frame)
+        || av_frame_get_buffer(rgba, 0) < 0
+        || sws_scale(state.scale, frame->data, frame->linesize, 0, height, rgba->data, rgba->linesize) != height)
+      return {};
+    const auto rowBytes = std::size_t(width) * rgbaBytes;
+    DecodedRasterImage image{.pixels = {}, .width = width, .height = height};
+    image.pixels.resize(rowBytes * height);
+    for (int row = 0; row < height; ++row)
+      std::memcpy(image.pixels.data() + row * rowBytes, rgba->data[0] + row * rgba->linesize[0], rowBytes);
+    return image;
+  }
+
   std::expected<DecodedRasterImage, std::string> decodeWuffs(const std::uint8_t* data, std::size_t size) {
     auto input = wuffs_aux::sync_io::MemoryInput(data, size);
     auto callbacks = RgbaDecodeCallbacks();
@@ -383,7 +454,10 @@ std::expected<DecodedRasterImage, std::string> decodeRasterImage(const std::uint
       : isIco(data, size)           ? decodeIco(data, size)
                                     : decodeWuffs(data, size);
   if (!decoded) {
-    return decoded;
+    auto recovered = recoverStillImage(data, size);
+    if (!recovered)
+      return decoded;
+    decoded = std::move(*recovered);
   }
 
   applyImageOrientation(decoded->pixels, decoded->width, decoded->height, exifOrientation(data, size));

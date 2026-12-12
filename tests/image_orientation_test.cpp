@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <glib.h>
 #include <print>
 #include <string>
 #include <vector>
@@ -110,26 +111,28 @@ namespace {
     return tiff;
   }
 
-  // Splices an eXIf chunk carrying `orientation` in after the PNG's IHDR.
-  std::vector<std::uint8_t> pngWithExifOrientation(std::uint16_t orientation) {
-    const std::vector<std::uint8_t> rgba = sourceImage();
+  std::vector<std::uint8_t>
+  pngWithChunk(const std::vector<std::uint8_t>& rgba, const std::vector<std::uint8_t>& chunk) {
+    constexpr std::size_t kAfterIhdr = 8 + 25; // signature and IHDR
+    constexpr std::size_t chunkTypeBytes = 4;
     const std::vector<std::uint8_t> png = encodePng(rgba.data(), 3, 2);
-    if (png.size() < 33) {
+    if (png.size() < kAfterIhdr || chunk.size() < chunkTypeBytes) {
       return {};
     }
 
-    const std::vector<std::uint8_t> tiff = tiffOrientationBlock(orientation);
-    std::vector<std::uint8_t> chunk{'e', 'X', 'I', 'f'};
-    chunk.insert(chunk.end(), tiff.begin(), tiff.end());
-
-    // 8-byte signature + 25-byte IHDR chunk.
-    constexpr std::size_t kAfterIhdr = 8 + 25;
     std::vector<std::uint8_t> out(png.begin(), png.begin() + kAfterIhdr);
-    appendU32BE(out, static_cast<std::uint32_t>(tiff.size()));
+    appendU32BE(out, static_cast<std::uint32_t>(chunk.size() - chunkTypeBytes));
     out.insert(out.end(), chunk.begin(), chunk.end());
     appendU32BE(out, crc32(chunk.data(), chunk.size()));
     out.insert(out.end(), png.begin() + kAfterIhdr, png.end());
     return out;
+  }
+
+  std::vector<std::uint8_t> pngWithExifOrientation(std::uint16_t orientation) {
+    const auto tiff = tiffOrientationBlock(orientation);
+    std::vector<std::uint8_t> chunk{'e', 'X', 'I', 'f'};
+    chunk.insert(chunk.end(), tiff.begin(), tiff.end());
+    return pngWithChunk(sourceImage(), chunk);
   }
 
   bool checkPngDecode() {
@@ -176,6 +179,62 @@ namespace {
     return ok;
   }
 
+  bool checkRecovery() {
+    // A solid red 34x18 JPEG, generated with FFmpeg. The width exercises padded row strides.
+    constexpr char redJpeg[] =
+        "/9j/4AAQSkZJRgABAgAAAQABAAD//gAPTGF2YzYzLjEuMTAxAP/bAEMACAQEBAQEBQUFBQUFBgYGBgYGBgYGBgYGBgcHBwgI"
+        "CAcHBwYGBwcICAgICQkJCAgICAkJCgoKDAwLCw4ODhERFP/EAE0AAQEAAAAAAAAAAAAAAAAAAAAGAQEBAQAAAAAAAAAAAAAAAAA"
+        "ABgcQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAASACIDASIAAhEAAxEA/9oADAMBAAIRAxEAPwCLASbf"
+        "wAAAAAAAAAH/2Q==";
+    gsize length = 0;
+    auto* bytes = g_base64_decode(redJpeg, &length);
+    std::vector<std::uint8_t> jpeg(bytes, bytes + length);
+    g_free(bytes);
+    constexpr std::size_t markerSize = 2;
+    if (!check(decodeRasterImage(jpeg.data(), jpeg.size()).has_value(), "valid JPEG failed to decode"))
+      return false;
+    jpeg.resize(jpeg.size() - markerSize); // Drop the end-of-image marker.
+    constexpr int width = 34, height = 18;
+    const auto recovered = decodeRasterImage(jpeg.data(), jpeg.size());
+    bool ok = check(
+        recovered
+            && recovered->width == width
+            && recovered->height == height
+            && recovered->pixels.size() == width * height * 4,
+        "JPEG missing its end marker was not recovered"
+    );
+    if (ok) {
+      constexpr int tolerance = 5;
+      for (std::size_t i = 0; i < recovered->pixels.size(); i += 4) {
+        const auto* pixel = recovered->pixels.data() + i;
+        if (!check(
+                pixel[0] >= 255 - tolerance && pixel[1] <= tolerance && pixel[2] <= tolerance && pixel[3] == 255,
+                "recovered JPEG has incorrect RGBA pixels"
+            ))
+          return false;
+      }
+    }
+
+    // Insert an APP1 segment immediately after SOI. Rotate only once, after recovery.
+    const auto tiff = tiffOrientationBlock(6);
+    std::vector<std::uint8_t> app1{0xFF, 0xE1, 0, 0, 'E', 'x', 'i', 'f', 0, 0};
+    app1.insert(app1.end(), tiff.begin(), tiff.end());
+    app1[3] = static_cast<std::uint8_t>(app1.size() - markerSize);
+    jpeg.insert(jpeg.begin() + markerSize, app1.begin(), app1.end());
+    const auto rotated = decodeRasterImage(jpeg.data(), jpeg.size());
+    ok = check(
+             rotated && rotated->width == height && rotated->height == width, "recovered JPEG lost its EXIF orientation"
+         )
+        && ok;
+
+    // Unknown critical chunk before the otherwise intact pixel data.
+    auto pixels = sourceImage();
+    pixels.back() = 0x80;
+    const auto png = pngWithChunk(pixels, {'B', 'A', 'D', 'X'});
+    const auto restored = decodeRasterImage(png.data(), png.size());
+    return check(restored && restored->pixels == pixels, "PNG recovery changed color or alpha") && ok;
+  }
+
   bool checkMalformed() {
     bool ok = true;
 
@@ -188,6 +247,9 @@ namespace {
         && ok;
 
     constexpr std::array<std::uint8_t, 4> kGarbage{0x01, 0x02, 0x03, 0x04};
+    ok = check(!decodeRasterImage(kTruncatedApp1.data(), kTruncatedApp1.size()), "header-only JPEG produced pixels")
+        && ok;
+    ok = check(!decodeRasterImage(kGarbage.data(), kGarbage.size()), "non-image buffer produced pixels") && ok;
     ok = check(
              exifOrientation(kGarbage.data(), kGarbage.size()) == ImageOrientation::Normal,
              "a non-image buffer reported an orientation"
@@ -212,6 +274,7 @@ namespace {
 int main() {
   bool ok = checkTransforms();
   ok = checkPngDecode() && ok;
+  ok = checkRecovery() && ok;
   ok = checkMalformed() && ok;
   return ok ? 0 : 1;
 }

@@ -72,6 +72,11 @@ For Klipy, Tenor and Giphy GIFs, **Open Media Link** opens the provider's page.
 their original media URL; your browser and the server's response determine
 whether it displays or downloads that file.
 
+If a JPEG or PNG fails to open, Cressida automatically tries a second decoder on
+your device. This can recover images with minor damage, such as a JPEG missing
+its end marker. The original file stays unchanged. Some damaged images may still
+appear incomplete or fail to load.
+
 ## Memory use
 
 Cressida stores larger animation frames with lossless compression, preserving

@@ -124,9 +124,10 @@ log_library = shared_library('cressida-log', 'src/core/log.cpp',
 log_dep = declare_dependency(link_with: log_library,
   include_directories: include_directories('src'), dependencies: dependency('threads'))
 render_deps += log_dep
+still_image_deps = [dependency('libavcodec'), dependency('libavutil'), dependency('libswscale')]
 render_lib = shared_library('cressida-render', render_sources + control_sources, protocol_sources,
   include_directories: render_includes,
-  dependencies: render_deps,
+  dependencies: render_deps + still_image_deps,
   cpp_args: [
     '-DCRESSIDA_INSTALL_PREFIX="' + get_option('prefix') + '"',
     '-DCRESSIDA_INSTALL_DATADIR="' + get_option('datadir') + '"',

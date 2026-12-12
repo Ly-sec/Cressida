@@ -52,6 +52,7 @@ On Alpine, install `libqrencode-dev` for QR sign-in and `hunspell-dev` for spell
 checking. [Language dictionaries](spell-check.md) are optional at runtime.
 
 Use FFmpeg 6.1 or later with audio resampling and the `atempo` filter enabled.
+Include the `mjpeg` and `png` decoders to recover damaged JPEG and PNG images.
 Old stb packages with only `stb_image_resize.h` are insufficient. The Nix
 package pins stb revision `f1c79c02822848a9bed4315b12c8c8f3761e1296` as a known
 reference.

@@ -140,7 +140,9 @@ namespace app {
         result += " weight=\"bold\"";
       if (ink & ComposerItalic)
         result += " style=\"italic\"";
-      if (ink & ComposerUnderline)
+      if (ink & ComposerMisspelled)
+        result += " underline=\"error\" underline_color=\"" + formatRgbHex(theme::danger) + "\"";
+      else if (ink & ComposerUnderline)
         result += " underline=\"single\"";
       if (ink & ComposerStrike)
         result += " strikethrough=\"true\"";
@@ -272,16 +274,28 @@ namespace app {
   }
   ChatInput::ChatInput() {
     setTextPresenter(composerQuoteReplacements);
-    setMarkupPresenter([styledSource = std::string{}, styles = std::vector<unsigned>{}](
-                           std::string_view source, const TextPresentation& presentation, std::size_t begin,
-                           std::size_t end
-                       ) mutable {
-      if (source != styledSource) {
-        styledSource = source;
-        styles = composerPreviewStyles(source);
-      }
-      return composerPreviewMarkup(source, presentation, styles, begin, end);
-    });
+    setMarkupPresenter(
+        [this](std::string_view source, const TextPresentation& presentation, std::size_t begin, std::size_t end) {
+          if (source != m_styledSource || hasPreedit() != m_styledPreedit) {
+            m_styledSource = source;
+            m_styledPreedit = hasPreedit();
+            m_styles = composerPreviewStyles(source);
+            if (!m_styledPreedit && m_spelling && m_spelling->source == source)
+              for (const auto& [first, last] : m_spelling->mistakes)
+                for (auto i = first; i < last && i < m_styles.size(); ++i)
+                  m_styles[i] |= ComposerMisspelled;
+          }
+          return composerPreviewMarkup(source, presentation, m_styles, begin, end);
+        }
+    );
+  }
+
+  void ChatInput::setSpelling(std::shared_ptr<const SpellingResult> spelling) {
+    if (m_spelling == spelling)
+      return;
+    m_spelling = std::move(spelling);
+    m_styledSource.clear();
+    refreshTextPresentation();
   }
 
   bool ChatInput::completeEmojiShortcodes(std::string_view inserted) {

@@ -44,6 +44,7 @@ namespace app {
         && !m_revealedBlocked.contains(message.id);
   }
   void ClientApplication::closeContext() {
+    m_spellingRange.reset();
     const auto inputTarget = std::exchange(m_inputEditMenu, {});
     if (m_voiceMenuInput) {
       if (m_selectOwner.starts_with("popup:voice-"))

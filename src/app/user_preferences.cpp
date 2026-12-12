@@ -42,6 +42,12 @@ namespace app {
     return found == defaultShortcuts.end() ? "Unassigned" : found->second;
   }
   bool ClientApplication::extendedPreference(const std::string& action) {
+    if (action == "spell_check") {
+      m_preferences.spelling.enabled = !m_preferences.spelling.enabled;
+      m_spellChecker.configure(m_preferences.spelling);
+      savePreferences();
+      return true;
+    }
     if (updateAction(action))
       return true;
     if (soundPreference(action))

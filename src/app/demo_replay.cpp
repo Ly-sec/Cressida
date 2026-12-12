@@ -1027,6 +1027,10 @@ namespace app {
   }
 
   int ClientApplication::demoFrameLimit(const char* view) const {
+    // The dictionary worker can finish after the next painted frame.
+    constexpr int spellingReplayFrameLimit = 512;
+    if (m_demo && view && std::string_view(view) == "composer-edit-cycle-spelling")
+      return spellingReplayFrameLimit;
     const bool interactionCycle = m_demo
         && view
         && (std::string_view(view) == "interaction-cycle"

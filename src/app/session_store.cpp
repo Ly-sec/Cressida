@@ -267,6 +267,24 @@ namespace app {
           && volume->get<double>() >= 0
           && volume->get<double>() <= media::maximumPlaybackVolume)
         result.videoVolume = volume->get<int>();
+      if (const auto enabled = value.find("spell_check"); enabled != value.end() && enabled->is_boolean())
+        result.spelling.enabled = enabled->get<bool>();
+      const auto readWords = [&](const char* key, std::set<std::string>& words, std::size_t limit) {
+        const auto entries = value.find(key);
+        if (entries == value.end() || !entries->is_array())
+          return;
+        for (const auto& entry : *entries) {
+          if (words.size() == limit)
+            break;
+          if (entry.is_string()) {
+            const auto& word = entry.get_ref<const std::string&>();
+            if (!word.empty() && word.size() <= SpellingPreferences::maxWordBytes)
+              words.insert(word);
+          }
+        }
+      };
+      readWords("spelling_languages", result.spelling.languages, SpellingPreferences::maxLanguages);
+      readWords("spelling_words", result.spelling.words, SpellingPreferences::maxWords);
       result.emojiImageLinks = value.value("emoji_image_links", false);
       if (const auto at = value.find("reply_mention"); at != value.end() && at->is_boolean())
         result.replyMention = at->get<bool>();
@@ -509,6 +527,9 @@ namespace app {
           {"show_members", preferences.showMembers},
           {"show_dm_profile", preferences.showDmProfile},
           {"autoplay_gifs", preferences.autoplayGifs},
+          {"spell_check", preferences.spelling.enabled},
+          {"spelling_languages", preferences.spelling.languages},
+          {"spelling_words", preferences.spelling.words},
           {"video_volume", std::clamp(preferences.videoVolume, 0, media::maximumPlaybackVolume)},
           {"emoji_image_links", preferences.emojiImageLinks},
           {"reply_mention", preferences.replyMention},

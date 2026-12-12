@@ -393,6 +393,16 @@ int main() {
       requireStableInputLayout(chat, renderer, "Styled drafts retain stable wrapping and cursor geometry");
       const auto* text = findTextNode(chat);
       require(text && text->useMarkup(), "Chat fields paint the styled layout");
+      const auto first = chat.value().find("Wide");
+      auto spelling = std::make_shared<app::SpellingResult>();
+      spelling->source = chat.value();
+      spelling->mistakes.push_back({first, first + std::string_view("Wide").size()});
+      chat.setSpelling(spelling);
+      requireStableInputLayout(chat, renderer, "Spelling preserves text geometry");
+      require(
+          text->text().contains("underline=\"error\"") && text->text().contains("underline_color="),
+          "Misspelled bold text uses a colored error underline"
+      );
       const auto plain = chat.displayValue();
       std::vector<TextCursorStop> stops;
       renderer.measureTextCursorStopsWrapped(
@@ -422,6 +432,20 @@ int main() {
       require(
           chat.applyEdit("**replacement**", 15, 15) && chat.edit(Input::EditCommand::Undo) && chat.value() == source,
           "Styling leaves the native undo snapshot intact"
+      );
+      chat.setValue("wrold");
+      requireStableInputLayout(chat, renderer, "Stale underlines clear when text changes");
+      require(!text->text().contains("underline=\"error\""), "The previous spelling result cannot mark a new draft");
+      Node::absolutePosition(text, x, y);
+      const auto caret = chat.textInputState();
+      y = caret.cursorRectY + caret.cursorRectHeight / 2.0F;
+      require(
+          chat.characterAt(x + Style::spaceXs, y).has_value() && !chat.characterAt(chat.width() - Style::spaceXs, y),
+          "Only a click on the word hits a character"
+      );
+      require(
+          chat.applyEdit("world", 5, 5) && chat.edit(Input::EditCommand::Undo) && chat.value() == "wrold",
+          "A correction undoes as one edit"
       );
       chat.setMultiline(false);
       chat.setFrameSize(Style::controlHeightLg * 2, Style::controlHeight);

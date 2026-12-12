@@ -25,7 +25,13 @@ namespace app {
       SelectAll,
       Formatting,
       InsertLink,
-      FormatFirst
+      ToggleSpelling,
+      SpellingSettings,
+      SpellingPending,
+      LearnWord,
+      IgnoreWord,
+      SuggestFirst,
+      FormatFirst = SuggestFirst + SpellChecker::maxSuggestions
     };
     constexpr std::array editCommands{Input::EditCommand::Undo,   Input::EditCommand::Redo,
                                       Input::EditCommand::Cut,    Input::EditCommand::Copy,
@@ -138,6 +144,22 @@ namespace app {
         );
       };
       const auto separator = [&] { m_contextEntries.push_back({.separator = true}); };
+      if (const auto offset = at->second->characterAt(x - left, sceneY - top)) {
+        if (const auto spelling = m_spellChecker.check(id, target->value)) {
+          for (const auto& range : spelling->mistakes) {
+            if (*offset < range.begin || *offset >= range.end)
+              continue;
+            m_spellingRange = range;
+            add(SpellingPending, "Checking spelling…", "", false);
+            const bool canLearn = m_preferences.spelling.words.size() < SpellingPreferences::maxWords;
+            add(LearnWord, canLearn ? "Add to Dictionary" : "Dictionary full", "plus", canLearn);
+            add(IgnoreWord, "Ignore Word", "eye-off", true);
+            separator();
+            refreshSpellingMenu();
+            break;
+          }
+        }
+      }
       add(Undo, "Undo", "arrow-back-up", at->second->canEdit(Input::EditCommand::Undo));
       add(Redo, "Redo", "arrow-forward-up", at->second->canEdit(Input::EditCommand::Redo));
       separator();
@@ -149,6 +171,12 @@ namespace app {
       separator();
       add(SelectAll, "Select All", "select-all", at->second->canEdit(Input::EditCommand::SelectAll));
       separator();
+      add(ToggleSpelling, "Spell Check", "", true);
+      m_contextEntries.back().checkmark = true;
+      m_contextEntries.back().toggleState = m_preferences.spelling.enabled ? 1 : 0;
+      if (m_preferences.spelling.enabled && m_spellChecker.languages().active.empty())
+        add(SpellingSettings, m_messageEdit ? "No active dictionary" : "Choose a dictionary…", "settings",
+            !m_messageEdit);
       add(Formatting, "Formatting", "typography", target->anchor != target->cursor);
       add(InsertLink, "Insert Link", "link", true);
       m_contextX = x;
@@ -159,6 +187,38 @@ namespace app {
       return true;
     }
     return false;
+  }
+
+  void ClientApplication::refreshSpellingMenu() {
+    if (!m_inputEditMenu
+        || !m_spellingRange
+        || m_contextEntries.empty()
+        || m_contextEntries.front().id != inputMenuBase + SpellingPending
+        || !inputEditValid(*m_inputEditMenu))
+      return;
+    const auto [begin, end] = *m_spellingRange;
+    const auto& text = m_inputEditMenu->value;
+    const auto candidates = m_spellChecker.suggestions(text.substr(begin, end - begin));
+    if (!candidates)
+      return;
+    if (candidates->empty()) {
+      m_contextEntries.front().label = "No suggestions";
+      m_contextEntries.front().id = inputMenuBase + SuggestFirst;
+    } else {
+      m_contextEntries.erase(m_contextEntries.begin());
+      for (std::size_t i = 0; i < candidates->size(); ++i) {
+        const auto& replacement = candidates->at(i);
+        m_contextEntries.insert(
+            m_contextEntries.begin() + i,
+            ContextMenuControlEntry{
+                .id = inputMenuBase + SuggestFirst + static_cast<int>(i),
+                .label = replacement,
+                .enabled = text.size() - (end - begin) + replacement.size() <= maximumComposerBytes
+            }
+        );
+      }
+    }
+    m_contextDirty = true;
   }
 
   void ClientApplication::openInputFormatting(float center) {
@@ -203,9 +263,38 @@ namespace app {
       openInputFormatting(center);
       return true;
     }
+    const auto spellingRange = m_spellingRange;
     closeContext();
     focusControl(target.id);
-    if (command == InsertLink)
+    if (command == ToggleSpelling)
+      extendedPreference("spell_check");
+    else if (command == SpellingSettings && !m_messageEdit) {
+      openSettings();
+      selectSettingsPage("text");
+    } else if (spellingRange && command >= LearnWord && command < FormatFirst) {
+      const auto [begin, end] = *spellingRange;
+      const auto word = target.value.substr(begin, end - begin);
+      if (command == IgnoreWord)
+        m_spellChecker.ignore(word);
+      else if (command == LearnWord) {
+        if (m_preferences.spelling.words.size() < SpellingPreferences::maxWords) {
+          m_preferences.spelling.words.insert(word);
+          m_spellChecker.configure(m_preferences.spelling);
+          savePreferences();
+        }
+      } else {
+        const auto candidates = m_spellChecker.suggestions(word);
+        const auto index = static_cast<std::size_t>(command - SuggestFirst);
+        if (candidates && index < candidates->size()) {
+          auto next = target.value;
+          const auto& replacement = candidates->at(index);
+          next.replace(begin, end - begin, replacement);
+          const auto cursor = begin + replacement.size();
+          if (next.size() <= maximumComposerBytes)
+            m_inputs.at(target.id)->applyEdit(next, cursor, cursor);
+        }
+      }
+    } else if (command == InsertLink)
       openComposerLink(target);
     else if (command >= FormatFirst)
       applyComposerFormat(target, command - FormatFirst);
@@ -472,6 +561,10 @@ namespace app {
   }
 
   void ClientApplication::prepareComposerEditDemo() {
+    if (m_demoOverlay.ends_with("-spelling")) {
+      m_preferences.spelling.languages = {"zz_Cressida"};
+      m_spellChecker.configure(m_preferences.spelling);
+    }
     m_preferences.reducedMotion = true;
     m_drafts[m_channelId] = "héllo <#102> 👋";
     m_messages = {{"9701", m_channelId, m_account.name, "Editable message", "2026-11-01T12:00:00Z", m_account.id}};
@@ -773,7 +866,7 @@ namespace app {
       );
       cancelMessageEdit();
       break;
-    case 30:
+    case 30: {
       require(
           m_drafts.at(m_channelId) == quotedPreview && !m_messageEdit,
           "Closing the styled editor preserves the separate quoted draft"
@@ -825,6 +918,42 @@ namespace app {
                   == api::emojiImageLink(*animated),
           "Animated shortcodes retain the existing explicit image-link fallback at send time"
       );
+      if (m_demoOverlay.ends_with("-spelling")) {
+        m_inputs.at("composer")->selectAll();
+        pasteControl("composer", "hello 👋 wrold");
+        m_spellChecker.check("composer", m_drafts.at(m_channelId));
+      }
+      break;
+    }
+    case 31: {
+      if (m_demoOverlay.ends_with("-spelling")) {
+        if (!m_spellChecker.check("composer", m_drafts.at(m_channelId))) {
+          --m_demoInteractionStep;
+          break;
+        }
+        const auto caret = m_inputs.at("composer")->textInputState();
+        m_window.contextClick(caret.cursorRectX - Style::spaceSm, caret.cursorRectY + caret.cursorRectHeight / 2.0F);
+        require(m_spellingRange.has_value(), "Right clicking an underlined word finds its source range after emoji");
+      } else
+        context("composer");
+      break;
+    }
+    case 32:
+      if (m_demoOverlay.ends_with("-spelling")) {
+        if (m_contextEntries.front().id == inputMenuBase + SpellingPending) {
+          --m_demoInteractionStep;
+          break;
+        }
+        require(m_contextEntries.front().label == "world", "The worker publishes a suggestion in the open menu");
+        menuClick(SuggestFirst);
+        require(m_drafts.at(m_channelId) == "hello 👋 world", "A correction preserves adjacent emoji and text");
+        onKey({.symbol = XKB_KEY_z, .control = true});
+        require(m_drafts.at(m_channelId) == "hello 👋 wrold", "Undo restores the typo in one edit");
+        m_window.close();
+      } else {
+        menuClick(ToggleSpelling);
+        require(!m_preferences.spelling.enabled, "The input menu can disable checking");
+      }
       std::clog << "Offline composer formatting, preview, quotes, emoji shortcodes, undo, clipboard and composition "
                    "replay passed\n";
       break;

@@ -1,6 +1,7 @@
 #include "app/client_application.h"
 #include "app/font_catalog.h"
 #include "app/settings_style.h"
+#include "app/spelling_dictionary.h"
 #include "app/theme.h"
 #include "app/user_settings_form.h"
 #include "render/backend/render_backend.h"
@@ -62,7 +63,8 @@ namespace app {
         {"appearance", "Appearance", "APP SETTINGS", "font family text size theme scale compact"},
         {"accessibility", "Accessibility", "APP SETTINGS"},
         {"voice", "Voice & Video", "APP SETTINGS"},
-        {"text", "Text & Images", "APP SETTINGS", "default video volume playback"},
+        {"text", "Text & Images", "APP SETTINGS",
+         "default video volume playback spell check spelling dictionary languages"},
         {"notifications", "Notifications", "APP SETTINGS"},
         {"keybinds", "Keybinds", "APP SETTINGS"},
         {"language", "Language", "APP SETTINGS"},
@@ -82,6 +84,7 @@ namespace app {
     }
   } // namespace
   void ClientApplication::clearAccountSettings() {
+    m_spellChecker.reset();
     m_notificationSounds.clear();
     m_soundLifecycle = {};
     rpcClear();
@@ -1184,6 +1187,96 @@ namespace app {
           "Show spoiler content", "spoiler_mode", "Choose when hidden message text is revealed.",
           m_preferences.spoilerMode, {"When clicked", "In servers I moderate", "Always"}
       );
+      section("Spelling");
+      const auto languages = m_spellChecker.languages();
+      const auto& spelling = m_preferences.spelling;
+      const auto& selected = spelling.languages;
+      std::string status = "Underline misspelled words in drafts and message edits.";
+      if (languages.available.empty())
+        status = "No dictionary found. Choose a download below or install a system dictionary.";
+      else if (spelling.enabled && languages.active.empty())
+        status = "No matching dictionary. Choose an installed language below.";
+      else if (selected.empty() && !languages.active.empty())
+        status = "Checking locally in your system language (" + languages.active.front() + ").";
+      if (!m_demo && spelling.languages.empty()) {
+        if (m_spellChecker.downloadStatus().pending)
+          status = m_spellChecker.downloadStatus().status;
+        else
+          status += " Missing system dictionaries download automatically from GitHub when available.";
+      }
+      toggle("Spell check", spelling.enabled, "spell_check", status);
+      const auto saveSpelling = [this] {
+        m_spellChecker.configure(m_preferences.spelling);
+        savePreferences();
+        m_window.invalidate();
+      };
+      for (const auto& language : selected) {
+        form.toggle(
+            "spelling:" + language, language,
+            std::ranges::contains(languages.available, language) ? "Use this dictionary." : "Dictionary unavailable.",
+            true, [this, language, saveSpelling](bool) {
+              m_preferences.spelling.languages.erase(language);
+              saveSpelling();
+            }
+        );
+      }
+      std::vector<std::string> options{"Choose language"};
+      for (const auto& language : languages.available)
+        if (!selected.contains(language))
+          options.push_back(language);
+      if (options.size() > 1)
+        form.choose(
+            "spell-language", "Add language",
+            "Choose up to five dictionaries. Remove all selections to use your system language.", options, 0,
+            [this, options, saveSpelling](std::size_t index) {
+              auto& chosen = m_preferences.spelling.languages;
+              if (index && index < options.size() && chosen.size() < SpellingPreferences::maxLanguages) {
+                chosen.insert(options[index]);
+                saveSpelling();
+              }
+            },
+            selected.size() < SpellingPreferences::maxLanguages
+        );
+      if (!m_demo) {
+        const auto transfer = m_spellChecker.downloadStatus();
+        std::vector<std::string> packs{"Choose a dictionary"};
+        std::vector<std::string> codes{""};
+        for (const auto& pack : spelling::catalogue()) {
+          if (std::ranges::contains(languages.available, pack.language))
+            continue;
+          packs.emplace_back(pack.name);
+          codes.emplace_back(pack.language);
+        }
+        if (packs.size() > 1) {
+          std::string description = "Choosing a language downloads its Hunspell dictionary from GitHub and selects it. "
+                                    "Only dictionary files are requested.";
+          if (!transfer.status.empty())
+            description += " " + transfer.status;
+          form.choose(
+              "spell-download", "Download dictionary", description, std::move(packs), 0,
+              [this, codes](std::size_t index) {
+                if (index && index < codes.size()) {
+                  m_spellChecker.download(codes[index]);
+                  m_window.invalidate();
+                }
+              },
+              !transfer.pending && selected.size() < SpellingPreferences::maxLanguages
+          );
+        }
+      }
+      if (!spelling.words.empty()) {
+        std::vector<std::string> words{"Choose word"};
+        words.insert(words.end(), spelling.words.begin(), spelling.words.end());
+        form.choose(
+            "spell-forget", "Personal dictionary", "Choose a saved word to remove it.", words, 0,
+            [this, words, saveSpelling](std::size_t index) {
+              if (index && index < words.size()) {
+                m_preferences.spelling.words.erase(words[index]);
+                saveSpelling();
+              }
+            }
+        );
+      }
       section("Video and streams");
       accountToggle(
           "Always preview videos", "always_preview_video", "Sync whether Discord previews video before joining a call."

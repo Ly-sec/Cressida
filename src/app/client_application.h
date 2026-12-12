@@ -90,7 +90,7 @@ namespace app {
     static constexpr int dmProfileReplayFrames = 13;
     static constexpr int cosmeticsReplayFrames = 13;
     static constexpr int composerReplyReplayFrames = 10;
-    static constexpr int composerEditReplayFrames = 31;
+    static constexpr int composerEditReplayFrames = 33;
     static constexpr int embedReplayFrames = 23;
     static constexpr int botMessagesReplayFrames = 8;
     static constexpr int timestampReplayFrames = 40;
@@ -1073,6 +1073,8 @@ namespace app {
     };
     std::optional<InputEditTarget> captureInputEdit(const std::string& id) const;
     bool inputEditValid(const InputEditTarget& target) const;
+    void refreshSpellingMenu();
+    std::optional<SpellingResult::Range> m_spellingRange;
     bool openInputContext(float x, float y);
     bool inputMenuEntry(int id);
     void openInputFormatting(float center);
@@ -1451,6 +1453,7 @@ namespace app {
     SoundLifecycle m_soundLifecycle;
     std::vector<std::string> m_notifiedMessages;
     Preferences m_preferences;
+    SpellChecker m_spellChecker;
     UserAccountState m_userAccount;
     UserSettingsListsState m_userSettingsLists;
     std::string m_shortcutCapture;

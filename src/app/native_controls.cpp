@@ -889,6 +889,10 @@ namespace app {
     );
     if (input.value() != value)
       input.setValue(value);
+    if (id == "composer" || id == "message-edit")
+      static_cast<ChatInput&>(input).setSpelling(
+          input.hasPreedit() ? nullptr : m_spellChecker.check(id, input.value())
+      );
     if (id == "composer"
         || id == "message-edit"
         || id == "forum-body"

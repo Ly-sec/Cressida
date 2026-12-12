@@ -121,7 +121,7 @@ namespace app {
         m_login([this](const std::string& url) { return openExternalUrl(url); }), m_token(std::move(token)) {
     m_window.setTextInputDispatcher(&m_controlInput);
     m_window.auxiliaryFds = [this] {
-      std::vector<int> descriptors{m_rpc.eventFd(), m_updater.eventFd()};
+      std::vector<int> descriptors{m_spellChecker.eventFd(), m_rpc.eventFd(), m_updater.eventFd()};
       descriptors.push_back(m_voiceMessagePlayer.eventFd());
       descriptors.push_back(m_voiceMessageRecorder.eventFd());
       descriptors.push_back(m_notificationSounds.eventFd());
@@ -4799,6 +4799,20 @@ namespace app {
   }
 
   void ClientApplication::tick() {
+    if (m_spellChecker.poll()) {
+      if (m_connected && !m_demo)
+        m_spellChecker.fetchMissing();
+      if (auto installed = m_spellChecker.takeInstalled(); !installed.empty()) {
+        auto& spelling = m_preferences.spelling;
+        if (spelling.languages.size() < SpellingPreferences::maxLanguages) {
+          spelling.languages.insert(installed);
+          m_spellChecker.configure(spelling);
+          savePreferences();
+        }
+      }
+      refreshSpellingMenu();
+      m_window.invalidate();
+    }
     updateTick();
     voiceMessageTick();
     rpcTick();
@@ -5100,6 +5114,8 @@ namespace app {
           m_savingProfile = m_loadingProfile = false;
           m_desiredPresence.clear();
           m_preferences = m_sessionStore.preferences(m_account.id);
+          m_spellChecker.reset();
+          m_spellChecker.configure(m_preferences.spelling);
           m_showMembers = m_preferences.showMembers;
           m_showDmProfile = m_preferences.showDmProfile;
           configureVoice();

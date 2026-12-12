@@ -38,6 +38,7 @@ libraries.
 | Desktop services  | `gio-2.0`, `gio-unix-2.0`, `libsecret-1`               |
 | Network           | `libcurl >= 8.16`, with HTTPS, `ws` and `wss`          |
 | QR sign-in        | `openssl >= 3.0`, `libqrencode`                        |
+| Spell check       | `hunspell >= 1.7`                                      |
 | Markdown          | `md4c`                                                 |
 | Video             | `libavformat`, `libavcodec`, `libavutil`, `libswscale` |
 | Native playback   | `libavfilter`, `libpulse`                              |
@@ -47,8 +48,8 @@ libraries.
 | Animated stickers | `rlottie`                                              |
 | Image headers     | `stb_image_resize2.h`, `stb_image_write.h`             |
 
-On Alpine, install `libqrencode-dev` for QR sign-in development headers and
-pkg-config metadata.
+On Alpine, install `libqrencode-dev` for QR sign-in and `hunspell-dev` for spell
+checking. [Language dictionaries](spell-check.md) are optional at runtime.
 
 Use FFmpeg 6.1 or later with audio resampling and the `atempo` filter enabled.
 Old stb packages with only `stb_image_resize.h` are insufficient. The Nix

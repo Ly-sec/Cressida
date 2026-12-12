@@ -91,6 +91,10 @@ encoders required for publication available alongside its decoders. See
 
 ## Desktop runtime
 
+Include the Hunspell 1.7 or newer library. Keep
+[spell-check dictionaries](spell-check.md) optional so users can install the
+languages they need.
+
 Ship OpenSSL 3.0 or newer and libqrencode with the client. QR sign-in uses them
 for the encrypted approval exchange and the scannable code; it does not need an
 external QR-code command or image service.

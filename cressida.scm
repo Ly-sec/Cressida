@@ -10,6 +10,7 @@
   #:use-module ((guix licenses) #:prefix license:)
   #:use-module (guix utils) ;current-source-directory
   #:use-module (gnu packages)
+  #:use-module (gnu packages hunspell)
   #:use-module (gnu packages aidc) ;qrencode
   #:use-module (gnu packages pkg-config) ;pkg-config
   #:use-module (gnu packages freedesktop) ;wayland, wayland-protocols, shared-mime-info, xdg-utils
@@ -146,6 +147,7 @@
                 (list zstd "lib")
                 pango
                 pipewire
+                hunspell
                 qrencode
                 rlottie
                 shared-mime-info

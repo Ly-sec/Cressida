@@ -24,6 +24,7 @@
   tomlplusplus,
   curl,
   openssl,
+  hunspell,
   qrencode,
   autoAddDriverRunpath,
   makeWrapper,
@@ -95,6 +96,7 @@ stdenv.mkDerivation {
     md4c
     libsecret
     openssl
+    hunspell
     qrencode
     ffmpeg-headless
     rlottie

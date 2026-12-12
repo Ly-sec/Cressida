@@ -2544,6 +2544,24 @@ std::size_t Input::xToByteOffset(float localX) const {
   return m_stopByte[best];
 }
 
+std::optional<std::size_t> Input::characterAt(float localX, float localY) const {
+  if (!multilineStopsValid())
+    return {};
+  const float x = localX - m_horizontalPadding - Style::inputTextInnerInset;
+  const float y = localY - multilineTextTop() + m_scrollOffsetY;
+  // Unlike caret placement, a context click in empty space must not hit the nearest word.
+  for (std::size_t i = 0; i + 1 < m_stopRect.size(); ++i) {
+    const auto& a = m_stopRect[i];
+    const auto& b = m_stopRect[i + 1];
+    if (y < a.y || y >= a.y + a.height)
+      continue;
+    const auto end = sameLineY(a.y, b.y) ? b.x : a.x + m_fontSize * kSelectionLineBreakStubEm;
+    if (x >= std::min(a.x, end) && x < std::max(a.x, end))
+      return m_stopByte[i];
+  }
+  return {};
+}
+
 std::size_t Input::pointToByteOffset(float localX, float localY) const {
   if (!multilineStopsValid()) {
     return 0;

@@ -91,6 +91,7 @@ leave it disabled. These options do not change ordinary voice behavior.
 | libcurl | `libcurl >= 8.16`, with HTTPS, `ws` and `wss` enabled | REST and Gateway connections |
 | libsecret | `libsecret-1` | Secret Service credentials |
 | MD4C | `md4c` | Markdown parsing |
+| Hunspell 1.7 or later | `hunspell` | Local spell checking with optional, separately installed dictionaries |
 | FFmpeg 6.1 or later | `libavformat`, `libavcodec`, `libavutil`, `libavfilter`, `libswscale` | Native playback, stream encoding and voice-message Ogg muxing |
 | Opus | `opus` | Voice audio and direct voice-message encoding |
 | PulseAudio client | `libpulse` | Native audio playback, voice devices, microphone recordings and application audio capture |

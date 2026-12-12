@@ -40,6 +40,8 @@ Package names differ by distribution. Pay particular attention to:
 - **stb** headers including `stb_image_resize2.h` and `stb_image_write.h`.
 - **FFmpeg 6.1 or later**, including `libavfilter`, and **PulseAudio** client
   development files for native playback.
+- **Hunspell 1.7 or newer** development files for
+  [spell checking](spell-check.md).
 - **libzstd**, rlottie, librsvg, WebP and JPEG XL development files.
 - **toml++**, MD4C, nlohmann JSON and the font/text libraries.
 - **OpenSSL 3.0 or newer** and **libqrencode** development headers and

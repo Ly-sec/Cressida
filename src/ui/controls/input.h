@@ -43,6 +43,7 @@ public:
       std::function<std::string(std::string_view, const TextPresentation&, std::size_t, std::size_t)>;
   void setMarkupPresenter(MarkupPresenter presenter);
   void refreshTextPresentation();
+  [[nodiscard]] std::optional<std::size_t> characterAt(float localX, float localY) const;
   const std::string& displayValue() const noexcept { return m_presentation.text(); }
   void setPlaceholder(std::string_view placeholder);
   void setFontSize(float size);

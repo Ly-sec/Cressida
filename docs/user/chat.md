@@ -132,6 +132,9 @@ Right-click the message input or inline message editor for **Undo**, **Redo**,
 All**. Unavailable actions are dimmed. **Paste** can include an available
 clipboard image in the composer; pasting never sends the message.
 
+Right-click a word with a red underline to see suggestions or save it to your
+personal dictionary. See [Spell check](spell-check.md) to choose languages.
+
 Select text to show a compact formatting toolbar, or choose **Formatting** in
 the input's context menu. Apply bold, italic, underline, strikethrough, quotes,
 code or spoilers. These actions add or remove Markdown while keeping the content

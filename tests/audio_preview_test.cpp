@@ -1,5 +1,7 @@
+#include "media/playback_decoder.h"
 #include "media/video_player.h"
 
+#include <atomic>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -12,6 +14,35 @@ namespace {
   void require(bool value, const char* text) {
     if (!value)
       throw std::runtime_error(text);
+  }
+  void checkTempo(std::span<const std::uint8_t> bytes) {
+    const auto input = media::memoryVideoInput(bytes);
+    const std::atomic_bool cancelled{false};
+    media::playback::Decoder decoder(*input, true, cancelled);
+    const auto media = decoder.open();
+    require(media.hasAudio, "The tempo fixture has an audio track");
+    std::size_t frames = 0, cycles = 0;
+    float previous = 0;
+    constexpr double speed = 1.5;
+    decoder.decode(
+        0, speed, false, [](auto) { return false; },
+        [&](const media::playback::Samples& block) {
+          for (std::size_t sample = 0; sample < block.values.size(); sample += media::playback::channels) {
+            const auto value = block.values[sample];
+            if (previous < 0 && value >= 0)
+              ++cycles;
+            previous = value;
+            ++frames;
+          }
+          return true;
+        },
+        [] { return true; }
+    );
+    const auto seconds = double(frames) / media::playback::sampleRate;
+    require(seconds > .47 && seconds < .60, "Tempo changes the length of decoded PCM");
+    require(
+        cycles / seconds > 425 && cycles / seconds < 455, "Faster voice playback preserves the original 440 Hz pitch"
+    );
   }
   template <class Predicate> void wait(media::VideoPlayer& player, Predicate ready) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -35,6 +66,7 @@ int main(int argc, char** argv) {
     std::ifstream file(argv[1], std::ios::binary);
     const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     require(!bytes.empty() && bytes.size() < 512 * 1024, "Audio fixture is bounded");
+    checkTempo(bytes);
     media::VideoPlayer player;
     require(player.openAudio(media::memoryVideoInput(bytes), true), "Audio opens without a graphics context");
     wait(player, [](const auto& state) { return !state.loading && state.hasAudio; });
@@ -59,6 +91,11 @@ int main(int argc, char** argv) {
     (void)::poll(&descriptor, 1, 150);
     player.drain();
     require(player.state().position <= paused + 0.06, "A paused sound does not continue playing");
+    const auto end = player.state().duration;
+    player.seek(end);
+    wait(player, [&](const auto& state) { return state.position >= end - .05; });
+    player.pause(false);
+    wait(player, [](const auto& state) { return state.ended; });
     player.seek(0);
     player.pause(false);
     wait(player, [](const auto& state) { return state.ended; });

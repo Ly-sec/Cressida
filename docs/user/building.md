@@ -38,22 +38,24 @@ libraries.
 | Desktop services  | `gio-2.0`, `gio-unix-2.0`, `libsecret-1`               |
 | Network           | `libcurl >= 8.16`, with HTTPS, `ws` and `wss`          |
 | QR sign-in        | `openssl >= 3.0`, `libqrencode`                        |
+| Spell check       | `hunspell >= 1.7`                                      |
 | Markdown          | `md4c`                                                 |
 | Video             | `libavformat`, `libavcodec`, `libavutil`, `libswscale` |
-| Native playback   | `mpv >= 2.3` pkg-config API version                    |
+| Native playback   | `libavfilter`, `libpulse`                              |
 | Voice audio       | `libpulse`, `opus`                                     |
 | Screen capture    | `libpipewire-0.3`                                      |
 | Voice encryption  | `libsodium`, `libcrypto >= 3.0`                        |
 | Animated stickers | `rlottie`                                              |
 | Image headers     | `stb_image_resize2.h`, `stb_image_write.h`             |
 
-On Alpine, install `libqrencode-dev` for QR sign-in development headers and
-pkg-config metadata.
+On Alpine, install `libqrencode-dev` for QR sign-in and `hunspell-dev` for spell
+checking. [Language dictionaries](spell-check.md) are optional at runtime.
 
-The libmpv requirement refers to its pkg-config API version, not the player
-application's release number. Old stb packages with only `stb_image_resize.h`
-are insufficient. The Nix package pins stb revision
-`f1c79c02822848a9bed4315b12c8c8f3761e1296` as a known reference.
+Use FFmpeg 6.1 or later with audio resampling and the `atempo` filter enabled.
+Include the `mjpeg` and `png` decoders to recover damaged JPEG and PNG images.
+Old stb packages with only `stb_image_resize.h` are insufficient. The Nix
+package pins stb revision `f1c79c02822848a9bed4315b12c8c8f3761e1296` as a known
+reference.
 
 The **linked libcurl** must support secure WebSockets. A separate curl
 executable with different features does not fix the library. Native Meson

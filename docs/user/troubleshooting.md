@@ -114,14 +114,14 @@ message contents.
 
 - Install a color emoji font and check your Fontconfig setup.
 - Keep the complete Cressida assets directory with the executable.
-- For video playback, check the package's libmpv and FFmpeg dependencies.
+- For video playback, check that the package's FFmpeg includes the decoder for
+  your clip. If videos with audio fail to play, check that PulseAudio or
+  PipeWire's PulseAudio-compatible service is running.
 - For saving images, check that your desktop portal's FileChooser backend works.
 
-If a video reports **Could not initialize video playback**, include the nearby
-`playback` log lines when reporting it. An option failure includes the option's
-name and error code. This happens before the video loads, so another upload may
-fail in the same way. Packaged players without scripting support are supported;
-missing script-disable options do not prevent playback.
+If native playback fails, include the error shown in the player and any nearby
+`playback` log lines when reporting it. Those logs can help identify whether the
+problem occurred while reading, decoding, or playing the file.
 
 ## Voice does not connect or has no audio
 

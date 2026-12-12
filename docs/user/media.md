@@ -8,7 +8,8 @@ description:
 ## Send files and images
 
 Choose **+ > Upload Files** beside the composer to open your desktop file
-chooser. You can also drag local files from your file manager onto the
+chooser. The chooser opens as a dialog of the Cressida window where the desktop
+supports it. You can also drag local files from your file manager onto the
 conversation or composer. Dropping copies them into the draft and keeps the
 original files on disk. Neither choosing nor dropping files sends them.
 
@@ -72,6 +73,11 @@ For Klipy, Tenor and Giphy GIFs, **Open Media Link** opens the provider's page.
 their original media URL; your browser and the server's response determine
 whether it displays or downloads that file.
 
+If a JPEG or PNG fails to open, Cressida automatically tries a second decoder on
+your device. This can recover images with minor damage, such as a JPEG missing
+its end marker. The original file stays unchanged. Some damaged images may still
+appear incomplete or fail to load.
+
 ## Memory use
 
 Cressida stores larger animation frames with lossless compression, preserving
@@ -96,6 +102,11 @@ do not play inside Cressida.
 Received video attachments can play in the native player. Use its controls to
 play, pause, seek, adjust volume, mute or enter its expanded view. Ordinary
 videos do not start automatically.
+
+Set **Default video volume** in **Settings > Text & Images** to choose how loud
+each new video starts. The slider ranges from 0% (silent) to 100% and starts at
+25%. Cressida saves this setting for your account on this device. Adjusting the
+volume or muting a video in the player affects only that video.
 
 While the player is active, **Space** toggles playback, **M** toggles mute,
 **F** toggles its expanded view or, from the expanded view, its fullscreen

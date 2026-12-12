@@ -877,7 +877,7 @@ namespace voice {
                 const auto missing = assembler.missing(now);
                 if (!missing.empty())
                   sendDatagram(cipher.sealControl(videoNack(remote->ssrc, incoming.ssrc, missing)));
-                if ((assembler.needsKeyframe() || video->needsKeyframe()) && now >= nextKeyframeRequest) {
+                if (now >= nextKeyframeRequest && (assembler.needsKeyframe() || video->needsKeyframe())) {
                   sendDatagram(cipher.sealControl(videoKeyframeRequest(remote->ssrc, incoming.ssrc)));
                   nextKeyframeRequest = now + 1s;
                 }

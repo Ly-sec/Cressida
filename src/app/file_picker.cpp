@@ -83,7 +83,8 @@ namespace app {
     PickedFile selectFile(
         GMainContext* context, GCancellable* cancellation, std::uint64_t id, const std::string& title,
         const std::vector<std::string>& types, std::size_t maximum, bool multiple, bool saving, const std::string& name,
-        std::span<const std::uint8_t> bytes, std::size_t maximumFiles, std::size_t maximumTotal
+        std::span<const std::uint8_t> bytes, std::size_t maximumFiles, std::size_t maximumTotal,
+        std::string& parentWindow
     ) {
       PickedFile result{.request = id};
       GError* error = nullptr;
@@ -180,8 +181,8 @@ namespace app {
       auto* reply = g_dbus_connection_call_sync(
           connection, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
           "org.freedesktop.portal.FileChooser", saving ? "SaveFile" : "OpenFile",
-          g_variant_new("(ss@a{sv})", "", title.c_str(), g_variant_builder_end(&options)), G_VARIANT_TYPE("(o)"),
-          G_DBUS_CALL_FLAGS_NONE, 5000, cancellation, &error
+          g_variant_new("(ss@a{sv})", parentWindow.c_str(), title.c_str(), g_variant_builder_end(&options)),
+          G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 5000, cancellation, &error
       );
       if (reply) {
         const gchar* handle;
@@ -260,7 +261,7 @@ namespace app {
   }
   void FilePicker::open(
       std::uint64_t id, std::string title, std::vector<std::string> types, std::size_t maximum, bool multiple,
-      std::size_t maximumFiles, std::size_t maximumTotal
+      std::size_t maximumFiles, std::size_t maximumTotal, std::string parentWindow
   ) {
     cancel();
     {
@@ -268,6 +269,7 @@ namespace app {
       m_pending = Request{
           .id = id,
           .title = std::move(title),
+          .parentWindow = std::move(parentWindow),
           .types = std::move(types),
           .maximum = std::min(maximumFileBytes, maximum),
           .multiple = multiple,
@@ -280,8 +282,13 @@ namespace app {
   void FilePicker::cancel() {
     std::lock_guard lock(m_mutex);
     m_pending.reset();
+    ++m_cancelGeneration;
     if (m_active)
       g_cancellable_cancel(m_active);
+  }
+  std::uint64_t FilePicker::cancelGeneration() {
+    std::lock_guard lock(m_mutex);
+    return m_cancelGeneration;
   }
   std::vector<std::string> FilePicker::parseUriList(std::string_view text, std::size_t maximumFiles) {
     constexpr std::size_t maximumUriBytes = 16384;
@@ -346,7 +353,9 @@ namespace app {
     }
     m_condition.notify_all();
   }
-  void FilePicker::save(std::uint64_t id, std::string name, std::string mime, std::vector<std::uint8_t> bytes) {
+  void FilePicker::save(
+      std::uint64_t id, std::string name, std::string mime, std::vector<std::uint8_t> bytes, std::string parentWindow
+  ) {
     auto* validName = g_utf8_make_valid(name.data(), name.size());
     name = validName;
     g_free(validName);
@@ -356,6 +365,7 @@ namespace app {
       m_pending = Request{
           .id = id,
           .title = "Save Image",
+          .parentWindow = std::move(parentWindow),
           .types = {std::move(mime)},
           .maximum = maximumSavedBytes,
           .saving = true,
@@ -404,7 +414,8 @@ namespace app {
       else
         result = selectFile(
             context, cancellation, request.id, request.title, request.types, request.maximum, request.multiple,
-            request.saving, request.name, request.bytes, request.maximumFiles, request.maximumTotal
+            request.saving, request.name, request.bytes, request.maximumFiles, request.maximumTotal,
+            request.parentWindow
         );
       result.request = request.id;
       result.saving = request.saving;

@@ -121,7 +121,7 @@ namespace app {
         m_login([this](const std::string& url) { return openExternalUrl(url); }), m_token(std::move(token)) {
     m_window.setTextInputDispatcher(&m_controlInput);
     m_window.auxiliaryFds = [this] {
-      std::vector<int> descriptors{m_rpc.eventFd(), m_updater.eventFd()};
+      std::vector<int> descriptors{m_spellChecker.eventFd(), m_rpc.eventFd(), m_updater.eventFd()};
       descriptors.push_back(m_voiceMessagePlayer.eventFd());
       descriptors.push_back(m_voiceMessageRecorder.eventFd());
       descriptors.push_back(m_notificationSounds.eventFd());
@@ -1370,6 +1370,7 @@ namespace app {
     const float w = m_window.width(),
                 h = m_window.height() + layout::Window::titlebarHeight - m_window.titlebarHeight();
     m_tooltip.clear();
+    m_pollHoverSeen = false;
     if (!m_emojiMenu && m_emojiOpened)
       closeEmojiPicker();
     m_gifTargets.clear();
@@ -2905,7 +2906,9 @@ namespace app {
               if (editing)
                 drawMessageEdit(*messageContent, 50, bodyY, textWidth);
               else {
-                drawPollCard(*messageContent, message, layout, layout::Chat::authorGutter, bodyY);
+                drawPollCard(
+                    *messageContent, message, layout, layout::Chat::authorGutter, bodyY, content->x(), messageHovered
+                );
                 drawVoiceMessage(*messageContent, message, layout, layout::Chat::authorGutter, bodyY);
                 m_messageText[message.id] = layout.plainText;
                 m_hits.push_back({left + 74, top + bodyY, textWidth, layout.height, Action::SelectMessage, message.id});
@@ -3870,6 +3873,8 @@ namespace app {
       m_pointerX = pointer.first;
       m_pointerY = pointer.second;
     }
+    if (!m_pollHoverSeen)
+      clearPollHover();
     updateReactionHover();
     if (!startupCovered()) {
       if (voiceVolumeCovered) {
@@ -3934,11 +3939,6 @@ namespace app {
       m_videoPlayRequested = false;
       if (m_video.state().playing)
         m_video.pause(true);
-    }
-    if (m_videoContext != EGL_NO_CONTEXT && m_videoVisible) {
-      eglMakeCurrent(m_window.graphics().display(), EGL_NO_SURFACE, EGL_NO_SURFACE, m_videoContext);
-      m_video.presented();
-      m_window.context().makeCurrent(m_window.target());
     }
     if (m_startupRevealStart && *m_startupRevealStart == std::chrono::steady_clock::time_point{}) {
       m_startupRevealStart = std::chrono::steady_clock::now();
@@ -4827,6 +4827,12 @@ namespace app {
   }
 
   void ClientApplication::tick() {
+    if (m_spellChecker.poll()) {
+      if (m_connected && !m_demo)
+        m_spellChecker.fetchMissing();
+      refreshSpellingMenu();
+      m_window.invalidate();
+    }
     updateTick();
     voiceMessageTick();
     rpcTick();
@@ -4872,13 +4878,6 @@ namespace app {
     if (auto snapshot = m_themes.drain()) {
       m_themeSnapshot = std::move(*snapshot);
       m_window.invalidate();
-    }
-    // Advanced-control requests must be serviced before video metadata arrives,
-    // including while paused or offscreen. Waiting for dimensions deadlocks load.
-    if (m_videoContext != EGL_NO_CONTEXT) {
-      eglMakeCurrent(m_window.graphics().display(), EGL_NO_SURFACE, EGL_NO_SURFACE, m_videoContext);
-      m_video.update();
-      m_window.context().makeCurrent(m_window.target());
     }
     if (m_video.drain())
       m_window.invalidate();
@@ -5135,6 +5134,8 @@ namespace app {
           m_savingProfile = m_loadingProfile = false;
           m_desiredPresence.clear();
           m_preferences = m_sessionStore.preferences(m_account.id);
+          m_spellChecker.reset();
+          m_spellChecker.configure(m_preferences.spelling);
           m_showMembers = m_preferences.showMembers;
           m_showDmProfile = m_preferences.showDmProfile;
           configureVoice();

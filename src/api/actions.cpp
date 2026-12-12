@@ -846,6 +846,22 @@ namespace api {
       request.path = "/guilds/" + action.guild + (action.kind == Kind::GuildProfile ? "/profile" : "/members/@me");
       request.method = action.kind == Kind::GuildProfile ? "GET" : "PUT";
       break;
+    case Kind::ListPollVoters:
+      if (!validSnowflake(action.channel)
+          || !validSnowflake(action.message)
+          || action.pollAnswers.size() != 1
+          || action.pollAnswers.front() <= 0)
+        return {};
+      request.path = "/channels/"
+          + action.channel
+          + "/polls/"
+          + action.message
+          + "/answers/"
+          + std::to_string(action.pollAnswers.front())
+          + "?limit="
+          + std::to_string(pollVoterPreviewLimit);
+      request.method = "GET";
+      break;
     case Kind::VotePoll:
     case Kind::RemovePollVote: {
       if (!validSnowflake(action.channel) || !validSnowflake(action.message))

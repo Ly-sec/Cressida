@@ -112,8 +112,10 @@ namespace api {
       }
     }
     bool independentRead(Operation operation, const std::optional<Interaction>& interaction = {}) {
-      if (operation == Operation::Interaction && interaction && interaction->kind == InteractionKind::InvitePreview)
-        return true;
+      if (operation == Operation::Interaction)
+        return interaction
+            && (interaction->kind == InteractionKind::InvitePreview
+                || interaction->kind == InteractionKind::ListPollVoters);
       switch (operation) {
       case Operation::CommandIndex:
       case Operation::Messages:
@@ -752,9 +754,7 @@ namespace api {
     if (command.operation == Operation::Channels || command.operation == Operation::ChannelDetails)
       command.permissionRevision = m_channelPermissionRevision.load();
     command.background = command.operation == Operation::ChannelDetails
-        || (command.operation == Operation::Interaction
-            && command.interaction
-            && command.interaction->kind == InteractionKind::InvitePreview)
+        || (command.operation == Operation::Interaction && independentRead(command.operation, command.interaction))
         || (command.operation == Operation::Threads
             && command.threadQuery
             && command.threadQuery->list == ThreadList::Starter)
@@ -1028,8 +1028,6 @@ namespace api {
       action.commandUploads.clear();
     }
     command.interaction = std::move(action);
-    if (command.interaction->kind == InteractionKind::InvitePreview)
-      command.background = true;
     return enqueue(std::move(command));
   }
 
@@ -1949,8 +1947,8 @@ namespace api {
         switch (command.operation) {
         case Operation::Interaction: {
           const auto route = command.interaction ? interactionRequest(*command.interaction) : std::nullopt;
-          if (!route || route->method != "GET" || command.interaction->kind != InteractionKind::InvitePreview)
-            throw std::runtime_error("Invalid invite preview request");
+          if (!route || route->method != "GET" || !independentRead(command.operation, command.interaction))
+            throw std::runtime_error("Invalid interaction read request");
           path = route->path;
           break;
         }
@@ -2061,6 +2059,13 @@ namespace api {
         } else {
           switch (command.operation) {
           case Operation::Interaction:
+            if (command.interaction->kind == InteractionKind::ListPollVoters) {
+              auto voters = parsePollVoters(*response);
+              if (!voters)
+                throw std::runtime_error("Invalid poll voters");
+              event.pollVoters = std::move(*voters);
+              break;
+            }
             event.serverInvite = parseServerInvite(*response, command.interaction->text);
             if (!event.serverInvite)
               throw std::runtime_error("The server invite is unavailable or did not match the requested code.");
@@ -2177,7 +2182,8 @@ namespace api {
                 && command.readIntent->foreground
                 && command.readIntent->navigation != m_historyRevision)
             || std::ranges::any_of(m_commands, [&](const auto& pending) {
-                 return pending.operation == command.operation
+                 return command.operation != Operation::Interaction
+                     && pending.operation == command.operation
                      && pending.resource == command.resource
                      && pending.history == command.history
                      && pending.threadQuery == command.threadQuery

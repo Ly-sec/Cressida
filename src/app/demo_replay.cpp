@@ -1027,6 +1027,10 @@ namespace app {
   }
 
   int ClientApplication::demoFrameLimit(const char* view) const {
+    // The dictionary worker can finish after the next painted frame.
+    constexpr int spellingReplayFrameLimit = 512;
+    if (m_demo && view && std::string_view(view) == "composer-edit-cycle-spelling")
+      return spellingReplayFrameLimit;
     const bool interactionCycle = m_demo
         && view
         && (std::string_view(view) == "interaction-cycle"
@@ -1286,7 +1290,7 @@ namespace app {
       throw std::runtime_error("DM profile replay did not finish");
     if (m_demoOverlay == "thread-cycle" && m_demoInteractionStep != 10)
       throw std::runtime_error("Thread replay did not complete");
-    if (m_demoOverlay == "video-cycle" && m_demoInteractionStep < 11)
+    if (m_demoOverlay == "video-cycle" && m_demoInteractionStep < 14)
       throw std::runtime_error("Native video replay did not complete");
   }
 

@@ -16,6 +16,7 @@ namespace api {
     RemoveReaction,
     VotePoll,
     RemovePollVote,
+    ListPollVoters,
     EditMessage,
     RemoveEmbeds,
     DeleteMessage,

@@ -91,6 +91,47 @@ int main() {
     require(message.poll->answers == stable.answers, "Finalized totals reject delayed vote events");
     message.poll = stable;
 
+    Interaction lookup{.kind = InteractionKind::ListPollVoters, .channel = "10", .message = "20", .pollAnswers = {9}};
+    const auto request = interactionRequest(lookup);
+    require(
+        request && request->method == "GET" && request->path == "/channels/10/polls/20/answers/9?limit=3",
+        "Voter previews read only the requested answer using its wire ID"
+    );
+    for (const auto& ids : std::vector<std::vector<int>>{{}, {0}, {-1}, {4, 9}}) {
+      lookup.pollAnswers = ids;
+      require(!interactionRequest(lookup), "Voter previews require exactly one positive answer ID");
+    }
+    lookup.pollAnswers = {4};
+    lookup.channel = "10/other";
+    require(!interactionRequest(lookup), "Invalid channel cannot enter voter routes");
+    const json people = json::array(
+        {{{"id", "31"}, {"username", "alice"}, {"global_name", "Alice"}},
+         {{"id", "32"}, {"username", "bob"}, {"global_name", nullptr}}}
+    );
+    const auto voters = parsePollVoters({{"users", people}});
+    require(
+        voters
+            && voters->size() == 2
+            && voters->front().id == "31"
+            && voters->front().name == "Alice"
+            && voters->back().name == "bob",
+        "Voter previews retain identities and prefer display names"
+    );
+    require(parsePollVoters({{"users", json::array()}}).value().empty(), "Empty voter list stays empty");
+    for (const auto& invalid : std::vector<json>{
+             nullptr,
+             people,
+             {{"users", nullptr}},
+             {{"users", json::array({people[0], people[0]})}},
+             {{"users", json::array({{{"id", "0"}, {"username", "bad"}}})}},
+             {{"users", json::array({{{"id", "1"}, {"username", "bad\nname"}}})}},
+             {{"users",
+               json::array(
+                   {people[0], people[1], {{"id", "33"}, {"username", "C"}}, {{"id", "34"}, {"username", "D"}}}
+               )}}
+         })
+      require(!parsePollVoters(invalid), "Invalid and oversized voter responses are rejected");
+
     Interaction action{.kind = InteractionKind::VotePoll, .channel = "10", .message = "20", .pollAnswers = {4, 9}};
     const auto vote = interactionRequest(action);
     require(

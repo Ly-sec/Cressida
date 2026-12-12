@@ -214,6 +214,7 @@ namespace app {
     if (!focused) {
       stopVoiceMessagePlayback();
       stopVoiceMessageRecording();
+      clearPollHover();
       m_reactorHoverTimer.stop();
       m_hoverReactionKey.clear();
       m_reactionTooltip.reset();
@@ -898,6 +899,10 @@ namespace app {
       if (id == "composer")
         input.scrollTextToStart();
     }
+    if (id == "composer" || id == "message-edit")
+      static_cast<ChatInput&>(input).setSpelling(
+          input.hasPreedit() ? nullptr : m_spellChecker.check(id, input.value())
+      );
     if (id == "composer"
         || id == "message-edit"
         || id == "forum-body"

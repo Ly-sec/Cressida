@@ -34,6 +34,11 @@ namespace api {
     bool add = false;
     std::optional<bool> me;
   };
+  inline constexpr std::size_t pollVoterPreviewLimit = 3;
+  struct PollVoter {
+    std::string id, name;
+  };
+  std::optional<std::vector<PollVoter>> parsePollVoters(const nlohmann::json& value);
   std::optional<Poll> parsePoll(const nlohmann::json& value);
   std::string pollDraftError(const PollDraft& draft);
   nlohmann::json pollCreateBody(const PollDraft& draft);

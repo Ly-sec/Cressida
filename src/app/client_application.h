@@ -48,7 +48,6 @@
 #include "capture/screen.h"
 #include "core/timer_manager.h"
 #include "media/video_player.h"
-#include "render/backend/gles_framebuffer.h"
 #include "render/core/color.h"
 #include "render/core/texture_handle.h"
 #include "render/scene/image_node.h"
@@ -62,10 +61,10 @@
 #include "voice/message_recorder.h"
 #include "voice/video_codec.h"
 
-#include <EGL/egl.h>
 #include <chrono>
 #include <map>
 #include <set>
+#include <span>
 
 class Input;
 class TextClipboard;
@@ -92,7 +91,7 @@ namespace app {
     static constexpr int dmProfileReplayFrames = 13;
     static constexpr int cosmeticsReplayFrames = 13;
     static constexpr int composerReplyReplayFrames = 10;
-    static constexpr int composerEditReplayFrames = 35;
+    static constexpr int composerEditReplayFrames = 37;
     static constexpr int embedReplayFrames = 23;
     static constexpr int botMessagesReplayFrames = 8;
     static constexpr int timestampReplayFrames = 40;
@@ -590,6 +589,12 @@ namespace app {
     void cancelComposerFiles();
     bool composerFilesResult(PickedFile& result);
     void receiveComposerFiles(std::uint64_t request, std::string files, std::string mime = "text/uri-list");
+    void openFileChooser(
+        std::uint64_t request, std::string title, std::vector<std::string> types, std::size_t maximum,
+        bool multiple = false, std::size_t maximumFiles = FilePicker::maximumSelectedFiles,
+        std::size_t maximumTotal = FilePicker::maximumSelectionBytes
+    );
+    void saveFileChooser(std::uint64_t request, std::string name, std::string mime, std::vector<std::uint8_t> bytes);
     void openPoll();
     struct ForwardDestination {
       std::string guild, channel, name, detail, avatar;
@@ -623,12 +628,37 @@ namespace app {
     static constexpr int forwardReplayFrames = 18;
     void drawPollDialog(Node& root, float width, float height);
     void submitPoll();
-    void drawPollCard(Node& parent, const api::Message& message, const MessageLayout& body, float x, float y);
+    void drawPollCard(
+        Node& parent, const api::Message& message, const MessageLayout& body, float x, float y, float timelineX,
+        bool messageHovered
+    );
+    struct PollVoterKey {
+      std::string channel, message;
+      int answer;
+      auto operator<=>(const PollVoterKey&) const = default;
+    };
+    struct PollVoterPage {
+      std::uint64_t revision;
+      int votes;
+      std::chrono::steady_clock::time_point requested;
+      bool pending;
+      std::vector<api::PollVoter> users;
+    };
+    std::map<PollVoterKey, PollVoterPage> m_pollVoters;
+    std::optional<PollVoterKey> m_pollHover;
+    Timer m_pollHoverTimer;
+    std::uint64_t m_pollVoterSerial = 0;
+    bool m_pollHoverSeen = false;
+    void hoverPollAnswer(const PollVoterKey& key, int votes, layout::Frame bounds);
+    void clearPollHover();
+    void invalidatePollVoters(
+        const std::string& channel, const std::string& message, std::span<const api::PollVote> votes = {}
+    );
     void
     pollVote(const std::string& channel, const std::string& message, std::optional<int> answer, bool submit = false);
     bool pollResult(const api::Event& event);
     void demoPollStep();
-    static constexpr int pollReplayFrames = 17;
+    static constexpr int pollReplayFrames = 23;
     struct PollEditor {
       api::PollDraft draft;
       std::string channel;
@@ -1075,6 +1105,8 @@ namespace app {
     };
     std::optional<InputEditTarget> captureInputEdit(const std::string& id) const;
     bool inputEditValid(const InputEditTarget& target) const;
+    void refreshSpellingMenu();
+    std::optional<SpellingResult::Range> m_spellingRange;
     bool openInputContext(float x, float y);
     bool inputMenuEntry(int id);
     void openInputFormatting(float center);
@@ -1360,8 +1392,8 @@ namespace app {
     media::VideoPlayer m_soundPreview;
     std::string m_soundPreviewSource;
     bool m_soundPlayRequested = false;
-    EGLContext m_videoContext = EGL_NO_CONTEXT;
-    GlesFramebuffer m_videoTarget;
+    TextureHandle m_videoTexture;
+    std::shared_ptr<const media::VideoFrame> m_videoTextureFrame;
     std::string m_videoSource;
     bool m_videoExpanded = false, m_videoVisible = false, m_videoWasPlaying = false, m_videoPlayRequested = false;
     bool m_videoPreviousFullscreen = false, m_videoFullscreen = false;
@@ -1453,6 +1485,7 @@ namespace app {
     SoundLifecycle m_soundLifecycle;
     std::vector<std::string> m_notifiedMessages;
     Preferences m_preferences;
+    SpellChecker m_spellChecker;
     UserAccountState m_userAccount;
     UserSettingsListsState m_userSettingsLists;
     std::string m_shortcutCapture;

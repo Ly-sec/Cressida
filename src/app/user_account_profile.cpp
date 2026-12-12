@@ -56,7 +56,7 @@ namespace app {
     state.uploadField = field;
     state.uploadGeneration = state.generation;
     state.uploadRequest = (std::uint64_t{1} << 63) | ++state.serial;
-    m_filePicker.open(
+    openFileChooser(
         state.uploadRequest, field == "avatar" ? "Choose a profile avatar" : "Choose a profile banner",
         {"image/png", "image/jpeg", "image/gif", "image/webp"}, 10 * 1024 * 1024
     );

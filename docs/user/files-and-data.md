@@ -24,9 +24,10 @@ files coordinate running processes. They are not account backups.
 
 ## What is saved?
 
-Local UI state includes navigation and account preferences. Color mode, palette
-and supported settings are kept per account. Custom themes remain separate TOML
-files; the state file stores the selected palette's ID, not its contents.
+Local UI state includes navigation, account preferences and words you add to
+your [personal dictionary](spell-check.md). Color mode, palette and supported
+settings are kept per account. Custom themes remain separate TOML files; the
+state file stores the selected palette's ID, not its contents.
 
 Voice device choices, input/output volume, activation mode and activity
 threshold are also saved per account. Active calls, mute/deafen state,

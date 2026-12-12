@@ -7,6 +7,15 @@ description:
 Shortcuts act on the current field, picker or viewer. An open overlay takes
 priority over the chat behind it.
 
+## Window
+
+| Shortcut | Action                                                       |
+| -------- | ------------------------------------------------------------ |
+| Ctrl+W   | Close the window, the same as its close button.              |
+| Ctrl+Q   | Quit Cressida completely, including voice and the tray icon. |
+
+Change these and other application shortcuts under **Keybinds**.
+
 ## Composer
 
 When no control has focus in a chat, pressing a key focuses the composer. Your

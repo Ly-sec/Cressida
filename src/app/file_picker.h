@@ -33,12 +33,15 @@ namespace app {
     FilePicker(const FilePicker&) = delete;
     FilePicker& operator=(const FilePicker&) = delete;
     int eventFd() const { return m_wake.fd(); }
+    // `parentWindow` is the owning window's "wayland:" portal handle, empty for an unparented chooser.
     void open(
         std::uint64_t request, std::string title, std::vector<std::string> types, std::size_t maximum,
         bool multiple = false, std::size_t maximumFiles = maximumSelectedFiles,
-        std::size_t maximumTotal = maximumSelectionBytes
+        std::size_t maximumTotal = maximumSelectionBytes, std::string parentWindow = {}
     );
     void cancel();
+    // Also advances whenever a new request starts.
+    [[nodiscard]] std::uint64_t cancelGeneration();
     void receiveFiles(
         std::uint64_t request, std::string uriList, std::size_t maximumFiles, std::size_t maximumTotal,
         std::string mime = "text/uri-list"
@@ -48,7 +51,10 @@ namespace app {
         const std::vector<std::string>& uris, std::span<const std::string> types, std::size_t maximum,
         std::size_t maximumTotal, GCancellable* cancellation = nullptr
     );
-    void save(std::uint64_t request, std::string name, std::string mime, std::vector<std::uint8_t> bytes);
+    void save(
+        std::uint64_t request, std::string name, std::string mime, std::vector<std::uint8_t> bytes,
+        std::string parentWindow = {}
+    );
     std::optional<PickedFile> poll();
     static PickedFile readSelection(
         const std::string& uri, std::span<const std::string> types, std::size_t maximum,
@@ -64,7 +70,7 @@ namespace app {
   private:
     struct Request {
       std::uint64_t id;
-      std::string title;
+      std::string title, parentWindow;
       std::vector<std::string> types;
       std::size_t maximum;
       bool multiple = false;
@@ -80,6 +86,7 @@ namespace app {
     std::mutex m_mutex;
     std::condition_variable_any m_condition;
     std::optional<Request> m_pending;
+    std::uint64_t m_cancelGeneration = 0;
     std::deque<PickedFile> m_results;
     GCancellable* m_active = nullptr;
     std::jthread m_worker;

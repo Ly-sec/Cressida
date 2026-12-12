@@ -157,6 +157,7 @@ namespace api {
     std::map<std::string, UnreadCursor> unreadCursors;
     UserUpdates users;
     std::optional<api::Interaction> interaction;
+    std::vector<PollVoter> pollVoters;
     std::optional<ReactionUpdate> reaction;
     std::vector<Account> reactors;
     std::string reactorNext;

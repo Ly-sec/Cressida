@@ -19,10 +19,7 @@
   "build-options": {
     "libdir": "/app/lib",
     "cflags": "-O2 -g",
-    "cxxflags": "-O2 -g",
-    "env": {
-      "PYTHONPATH": "/app/share/cressida-build/python"
-    }
+    "cxxflags": "-O2 -g"
   },
   "cleanup": [
     "/include",
@@ -30,8 +27,7 @@
     "/lib/cmake",
     "/share/man",
     "*.a",
-    "*.la",
-    "/share/cressida-build"
+    "*.la"
   ],
   "modules": [
     {
@@ -144,120 +140,6 @@
       ],
       "post-install": [
         "install -Dm644 ../COPYING /app/share/licenses/rlottie/COPYING"
-      ]
-    },
-    {
-      "name": "libass",
-      "buildsystem": "autotools",
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://github.com/libass/libass/releases/download/0.17.4/libass-0.17.4.tar.xz",
-          "sha256": "78f1179b838d025e9c26e8fef33f8092f65611444ffa1bfc0cfac6a33511a05a"
-        }
-      ],
-      "config-opts": [
-        "--disable-static"
-      ],
-      "post-install": [
-        "install -Dm644 COPYING /app/share/licenses/libass/COPYING"
-      ]
-    },
-    {
-      "name": "markupsafe",
-      "buildsystem": "simple",
-      "build-commands": [
-        "mkdir -p /app/share/cressida-build/python",
-        "cp -a src/markupsafe /app/share/cressida-build/python/"
-      ],
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://files.pythonhosted.org/packages/7e/99/7690b6d4034fffd95959cbe0c02de8deb3098cc577c67bb6a24fe5d7caa7/markupsafe-3.0.3.tar.gz",
-          "sha256": "722695808f4b6457b320fdc131280796bdceb04ab50fe1795cd540799ebe1698"
-        }
-      ]
-    },
-    {
-      "name": "jinja2",
-      "buildsystem": "simple",
-      "build-commands": [
-        "mkdir -p /app/share/cressida-build/python",
-        "cp -a src/jinja2 /app/share/cressida-build/python/"
-      ],
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://files.pythonhosted.org/packages/df/bf/f7da0350254c0ed7c72f3e33cef02e048281fec7ecec5f032d4aac52226b/jinja2-3.1.6.tar.gz",
-          "sha256": "0137fb05990d35f1275a587e9aee6d56da821fc83491a0fb838183be43f66d6d"
-        }
-      ]
-    },
-    {
-      "name": "libplacebo",
-      "buildsystem": "meson",
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://codeload.github.com/haasn/libplacebo/tar.gz/refs/tags/v7.387.0",
-          "sha256": "f9e62d3774a9c4cfd198ec3abaa88294aaade2e31c04d5ab02bcf4abc98b1df5",
-          "archive-type": "tar-gzip"
-        },
-        {
-          "type": "archive",
-          "url": "https://codeload.github.com/fastfloat/fast_float/tar.gz/refs/tags/v6.1.6",
-          "sha256": "4458aae4b0eb55717968edda42987cabf5f7fc737aee8fede87a70035dba9ab0",
-          "dest": "3rdparty/fast_float",
-          "archive-type": "tar-gzip"
-        },
-        {
-          "type": "archive",
-          "url": "https://codeload.github.com/Dav1dde/glad/tar.gz/73db193f853e2ee079bf3ca8a64aa2eaf6459043",
-          "sha256": "33dbeae44d8315ece57e14eba4b1b4a02ac5406d1c4f49cd20048c91522a6b9a",
-          "dest": "3rdparty/glad",
-          "archive-type": "tar-gzip"
-        }
-      ],
-      "config-opts": [
-        "-Ddemos=false",
-        "-Dtests=false",
-        "-Dvulkan=enabled",
-        "-Dshaderc=enabled",
-        "-Dglslang=disabled",
-        "-Dopengl=enabled"
-      ],
-      "post-install": [
-        "install -Dm644 ../LICENSE /app/share/licenses/libplacebo/LICENSE",
-        "install -Dm644 ../3rdparty/fast_float/LICENSE-MIT /app/share/licenses/fast_float/LICENSE-MIT",
-        "install -Dm644 ../3rdparty/glad/LICENSE /app/share/licenses/glad/LICENSE",
-        "pkg-config --exists libplacebo"
-      ]
-    },
-    {
-      "name": "mpv",
-      "buildsystem": "meson",
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.41.0",
-          "sha256": "ee21092a5ee427353392360929dc64645c54479aefdb5babc5cfbb5fad626209",
-          "archive-type": "tar-gzip"
-        }
-      ],
-      "config-opts": [
-        "-Dlibmpv=true",
-        "-Dcplayer=false",
-        "-Dbuild-date=false",
-        "-Dtests=false",
-        "-Dgl=enabled",
-        "-Degl=enabled",
-        "-Dx11=disabled",
-        "-Dlua=disabled",
-        "-Djavascript=disabled"
-      ],
-      "post-install": [
-        "install -Dm644 ../LICENSE.GPL /app/share/licenses/mpv/LICENSE.GPL",
-        "install -Dm644 ../LICENSE.LGPL /app/share/licenses/mpv/LICENSE.LGPL"
       ]
     },
     {

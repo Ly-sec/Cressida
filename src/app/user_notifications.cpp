@@ -74,7 +74,7 @@ namespace app {
     notice.title = "Cressida";
     notice.body = "You have a new message.";
     if (m_preferences.notificationPrivacy < 2) {
-      notice.avatar = message.avatar;
+      notice.avatar = desktopMessageAvatar(message, guild, m_userDirectory);
       if (!notice.avatar.empty()) {
         auto& cached = m_images[notice.avatar];
         cached.uses |= imageUseMask(ImageUse::Content);

@@ -309,6 +309,12 @@ namespace {
             "font_family=\"monospace\""})
         if (draw(std::string("<span ") + attribute + ">Formatting sample</span>") == plain)
           throw std::runtime_error("Constrained markup must change the actual rendered glyphs for each text style");
+      const auto spelling = draw("<span underline=\"error\" underline_color=\"#FF0000\">wrold</span> Hello");
+      bool redUnderline = false;
+      for (std::size_t at = 0; at < spelling.size(); at += 4)
+        redUnderline |= spelling[at] > 0 && spelling[at + 1] == 0 && spelling[at + 2] == 0;
+      if (!redUnderline)
+        throw std::runtime_error("Misspelled text must render a red error underline without emoji");
       const auto colored = draw("<span foreground=\"#00FF00\" background=\"#FF0000\">Colored code</span>");
       bool foreground = false, background = false;
       for (std::size_t at = 0; at < colored.size(); at += 4) {

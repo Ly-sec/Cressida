@@ -198,7 +198,9 @@ Path(sys.argv[sys.argv.index('--output') + 1]).write_bytes(b'corrupt download')
         self.assertIn("synthetic package launch failure", result.stderr)
         self.assertIn("flatpak-login-themed.log", result.stderr)
 
-    def deployment(self, arch, codec_major="62"):
+    def deployment(self, arch, codec_major="62", creation_failure=False):
+        if creation_failure:
+            self.environment["CRESSIDA_TEST_CREATION_FAILURE"] = "1"
         self.environment["CRESSIDA_TEST_CP"] = shutil.which("cp")
         self.executable(self.commands / "cp", """
 import os, subprocess, sys
@@ -261,7 +263,11 @@ if sys.argv[1] == '-s':
     loader.touch(mode=0o700)
     (appdir / 'AppRun').write_text('#!/bin/sh\\nLD_LINUX=/lib/ld-release-test.so\\n')
 else:
+    assert sys.argv[1:3] == ['--unsigned', '--external-updates']
     assert os.environ['CRESSIDA_TEST_TOOL_LIBRARY_PATH'] == '/cressida-test-host-libs'
+    if os.environ.get('CRESSIDA_TEST_CREATION_FAILURE'):
+        print('synthetic image creation failure', file=sys.stderr)
+        exit(23)
     Path('Cressida-' + os.environ['VERSION'] + '-' + os.environ['ARCH'] + '.AppImage').write_bytes(b'fixture')
 """, isolate_libraries=True)
         return subprocess.run(
@@ -297,6 +303,12 @@ else:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("SDK codec extension is missing or incompatible", result.stderr)
                 self.assertFalse((self.root / arch / f"cressida-0.1.0-{arch}.AppImage").exists())
+
+    def test_image_creation_errors_keep_their_output_and_status(self):
+        result = self.deployment("x86_64", creation_failure=True)
+        self.assertEqual(result.returncode, 23, result.stdout + result.stderr)
+        self.assertIn("synthetic image creation failure", result.stderr)
+        self.assertFalse((self.root / "x86_64/cressida-0.1.0-x86_64.AppImage").exists())
 
 
 if __name__ == "__main__":

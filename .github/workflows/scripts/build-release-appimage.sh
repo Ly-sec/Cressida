@@ -65,5 +65,5 @@ exec "$appdir/AppRun.loader" "$@"
 APPRUN
 chmod +x "$appdir/AppRun"
 cd "$work"
-"$tool" "$appdir"
+"$tool" --unsigned --external-updates "$appdir"
 mv "$work/Cressida-$version-$arch.AppImage" "$work/cressida-$version-$arch.AppImage"

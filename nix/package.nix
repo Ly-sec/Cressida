@@ -24,6 +24,7 @@
   tomlplusplus,
   curl,
   openssl,
+  hunspell,
   qrencode,
   autoAddDriverRunpath,
   makeWrapper,
@@ -34,7 +35,6 @@
   md4c,
   libsecret,
   ffmpeg-headless,
-  mpv-unwrapped,
   rlottie,
   shared-mime-info,
   opus,
@@ -96,9 +96,9 @@ stdenv.mkDerivation {
     md4c
     libsecret
     openssl
+    hunspell
     qrencode
     ffmpeg-headless
-    mpv-unwrapped
     rlottie
     opus
     libsodium

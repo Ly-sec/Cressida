@@ -2,6 +2,7 @@
 #include "app/message_group.h"
 #include "app/theme.h"
 #include "render/core/texture_manager.h"
+#include "ui/controls/select.h"
 #include "ui/controls/toggle.h"
 
 #include <algorithm>
@@ -170,8 +171,23 @@ namespace app {
       require(!m_preferences.desktopNotifications, "Desktop notification control changes real delivery gating");
       extendedPreference("notification_privacy:2");
       require(m_preferences.notificationPrivacy == 2, "Notification privacy stores the selected disclosure level");
+      selectSettingsPage("text");
       break;
-    case 9:
+    case 9: {
+      auto* language = static_cast<Select*>(m_widgets.at("user-account-select:spell-language"));
+      require(
+          !m_preferences.spelling.enabled && language->selectedText() == "System language",
+          "Spell checking starts off with system language selected"
+      );
+      language->setSelectedIndex(1);
+      require(
+          !m_preferences.spelling.enabled
+              && m_preferences.spelling.languages.size() == 1
+              && m_spellChecker.downloadStatus().language.empty(),
+          "Choosing another language does not enable spell checking or start a download"
+      );
+      language->setSelectedIndex(0);
+      require(m_preferences.spelling.languages.empty(), "System language clears the override");
       extendedPreference("saturation:100");
       extendedPreference("reduced_motion");
       extendedPreference("show_reactions");
@@ -183,6 +199,7 @@ namespace app {
       );
       selectSettingsPage("privacy");
       break;
+    }
     case 10:
       require(theme::accent == themeColor(theme::palette.accent), "Restoring saturation restores exact theme colors");
       focusControl("settings:search");

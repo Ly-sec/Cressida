@@ -42,8 +42,10 @@ namespace voice::protocol {
       value.remove_prefix(std::string_view{"wss://"}.size());
     if (value.ends_with('/'))
       value.remove_suffix(1);
-    const auto port = value.find(':');
-    const auto host = value.substr(0, port);
+    const auto path = value.find('/');
+    const auto authority = value.substr(0, path);
+    const auto port = authority.find(':');
+    const auto host = authority.substr(0, port);
     if (!(host.ends_with(".discord.media") || host.ends_with(".discord.gg"))
         || host.front() == '.'
         || host.front() == '-'
@@ -52,7 +54,7 @@ namespace voice::protocol {
            }))
       return {};
     if (port != std::string_view::npos) {
-      const auto number = value.substr(port + 1);
+      const auto number = authority.substr(port + 1);
       unsigned result = 0;
       const auto parsed = std::from_chars(number.data(), number.data() + number.size(), result);
       if (number.empty()
@@ -60,6 +62,12 @@ namespace voice::protocol {
           || parsed.ptr != number.data() + number.size()
           || !result
           || result > std::numeric_limits<std::uint16_t>::max())
+        return {};
+    }
+    if (path != std::string_view::npos) {
+      // Regional voice gateways can include a numeric routing segment.
+      const auto route = value.substr(path + 1);
+      if (route.empty() || !std::ranges::all_of(route, [](char c) { return c >= '0' && c <= '9'; }))
         return {};
     }
     return "wss://" + std::string(value) + "/?v=8";

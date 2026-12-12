@@ -53,10 +53,10 @@ controls. Recordings never play automatically. Only one voice message plays at a
 time.
 
 Voice-message playback starts at 100% volume and uses the system's default audio
-output. Video playback keeps its separate default volume. Changing
-conversations, opening settings or another dialog, losing focus, or hiding the
-window stops playback. A failed recording shows a playback error rather than
-retrying automatically.
+output. [Video playback](media.md#play-video) has its own volume setting.
+Changing conversations, opening settings or another dialog, losing focus, or
+hiding the window stops playback. A failed recording shows a playback error
+rather than retrying automatically.
 
 Offline checks exercise synthetic recording, encoding and native controls. They
 do not establish live message delivery or microphone compatibility on every

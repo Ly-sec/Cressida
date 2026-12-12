@@ -43,6 +43,55 @@ int main() {
   };
   try {
     {
+      const auto path = std::filesystem::path(directory) / "spelling.json";
+      app::SessionStore store(path);
+      auto preferences = store.preferences("123");
+      require(
+          !preferences.spelling.enabled && preferences.spelling.languages.empty(), "Spell checking defaults to off"
+      );
+      preferences.spelling = {.enabled = true, .languages = {"de_DE", "en_US"}, .words = {"Cressida", "Grüße"}};
+      store.savePreferences("123", preferences);
+      const app::SessionStore restored(path);
+      const auto spelling = restored.preferences("123").spelling;
+      require(
+          spelling.enabled
+              && spelling.words == preferences.spelling.words
+              && spelling.languages == preferences.spelling.languages,
+          "Spelling settings survive restart"
+      );
+      const auto other = restored.preferences("456").spelling;
+      require(
+          other.words.empty() && other.languages.empty() && !other.enabled, "Spelling settings are private per account"
+      );
+      std::filesystem::remove(path);
+    }
+    {
+      const auto videoPath = std::filesystem::path(directory) / "video.json";
+      app::SessionStore store(videoPath);
+      auto preferences = store.preferences("123");
+      require(preferences.videoVolume == 25, "Video volume defaults to 25 percent");
+      for (int volume : {0, 67, 100}) {
+        preferences.videoVolume = volume;
+        store.savePreferences("123", preferences);
+        const app::SessionStore restored(videoPath);
+        require(restored.preferences("123").videoVolume == volume, "Video volume survives restart");
+        require(restored.preferences("456").videoVolume == 25, "Video volume is account scoped");
+      }
+      nlohmann::json contents;
+      auto& saved = contents["123"]["preferences"];
+      saved["theme"] = "light";
+      const std::vector<nlohmann::json> invalidVolumes{
+          -1, 101, 2.5, "invalid", true, nullptr, std::numeric_limits<std::uint64_t>::max()
+      };
+      for (const auto& invalid : invalidVolumes) {
+        saved["video_volume"] = invalid;
+        std::ofstream(videoPath) << contents;
+        const auto restored = store.preferences("123");
+        require(restored.videoVolume == 25 && restored.theme == "light", "Invalid video volume falls back locally");
+      }
+      std::filesystem::remove(videoPath);
+    }
+    {
       const auto soundsPath = std::filesystem::path(directory) / "sounds.json";
       app::SessionStore store(soundsPath);
       auto preferences = store.preferences("123");

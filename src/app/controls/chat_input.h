@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/spell_checker.h"
 #include "ui/controls/input.h"
 
 #include <span>
@@ -17,6 +18,7 @@ namespace app {
     ComposerMarker = 1 << 6,
     ComposerLink = 1 << 7,
     ComposerQuote = 1 << 8,
+    ComposerMisspelled = 1 << 9,
   };
 
   // Styles address source bytes. Rendering projects them through token replacements.
@@ -31,6 +33,7 @@ namespace app {
   class ChatInput : public Input {
   public:
     ChatInput();
+    void setSpelling(std::shared_ptr<const SpellingResult> spelling);
     using EmojiResolver = std::function<std::string(std::string_view)>;
     void setEmojiResolver(EmojiResolver resolver) { m_emojiResolver = std::move(resolver); }
     bool completeEmojiShortcodes(std::string_view inserted = ":");
@@ -38,5 +41,9 @@ namespace app {
 
   private:
     EmojiResolver m_emojiResolver;
+    std::shared_ptr<const SpellingResult> m_spelling;
+    std::string m_styledSource;
+    std::vector<unsigned> m_styles;
+    bool m_styledPreedit = false;
   };
 } // namespace app

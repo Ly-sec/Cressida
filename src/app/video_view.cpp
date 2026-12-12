@@ -2,13 +2,14 @@
 #include "app/client_application.h"
 #include "app/theme.h"
 #include "core/files/resource_paths.h"
-#include "render/gl_shared_context.h"
+#include "render/core/texture_manager.h"
 #include "render/scene/image_node.h"
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <linux/input-event-codes.h>
 #include <stdexcept>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -23,16 +24,10 @@ namespace app {
   void ClientApplication::closeVideo() {
     if (m_videoExpanded)
       setVideoExpanded(false);
-    if (m_videoContext != EGL_NO_CONTEXT) {
-      eglMakeCurrent(m_window.graphics().display(), EGL_NO_SURFACE, EGL_NO_SURFACE, m_videoContext);
-      m_video.close();
-      m_videoTarget.destroy();
-      eglMakeCurrent(m_window.graphics().display(), EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-      eglDestroyContext(m_window.graphics().display(), m_videoContext);
-      m_videoContext = EGL_NO_CONTEXT;
-      m_window.context().makeCurrent(m_window.target());
-    } else
-      m_video.close();
+    m_video.close();
+    m_videoTextureFrame.reset();
+    if (m_videoTexture.valid())
+      m_window.context().textureManager().unload(m_videoTexture);
     m_videoSource.clear();
     m_videoPlayRequested = false;
     m_videoExpanded = false;
@@ -62,16 +57,8 @@ namespace app {
     if (!input)
       return;
     m_videoSource = source;
-    m_videoContext = m_window.graphics().createContext(m_window.graphics().rootContext(), "video");
-    if (m_videoContext == EGL_NO_CONTEXT)
-      return;
-    eglMakeCurrent(m_window.graphics().display(), EGL_NO_SURFACE, EGL_NO_SURFACE, m_videoContext);
-    m_video.open(
-        std::move(input), [](void*, const char* name) { return reinterpret_cast<void*>(eglGetProcAddress(name)); },
-        m_demo
-    );
-    m_videoPlayRequested = true; // Only reached from the explicit Play action.
-    m_window.context().makeCurrent(m_window.target());
+    m_videoPlayRequested = m_video.open(std::move(input), m_demo, m_preferences.videoVolume);
+    m_window.invalidate();
   }
   void ClientApplication::drawVideo(
       Node& parent, float x, float y, float width, float height, const std::string& source, const std::string& poster,
@@ -96,29 +83,34 @@ namespace app {
     if (selected && (expanded || !m_videoExpanded)) {
       m_videoVisible = true;
       m_videoBounds = {gx, gy, width, height, Action::PauseVideo, source};
-      if (m_videoContext != EGL_NO_CONTEXT && state.error.empty() && state.width > 0 && state.height > 0) {
-        // This getter binds the UI context. Obtain it BEFORE selecting the
-        // video's context: FBO names are not shared between EGL contexts.
-        auto& textures = m_window.context().textureManager();
-        eglMakeCurrent(m_window.graphics().display(), EGL_NO_SURFACE, EGL_NO_SURFACE, m_videoContext);
-        const bool resize =
-            m_videoTarget.width() != unsigned(state.width) || m_videoTarget.height() != unsigned(state.height);
-        if (resize && !m_videoTarget.create(textures, state.width, state.height)) {
-          m_video.pause(true);
-          m_status = "Could not allocate the video surface.";
+      if (const auto& pixels = m_video.frame(); pixels && state.error.empty()) {
+        if (m_videoTextureFrame != pixels) {
+          auto& textures = m_window.context().textureManager();
+          const bool sameSize = m_videoTexture.valid()
+              && m_videoTexture.width == pixels->width
+              && m_videoTexture.height == pixels->height;
+          frame = sameSize
+              ? textures.updateSubImage(
+                    m_videoTexture, pixels->rgba.data(), 0, 0, pixels->width, pixels->height, TextureDataFormat::Rgba
+                )
+              : textures.replace(
+                    m_videoTexture, pixels->rgba.data(), pixels->width, pixels->height, TextureDataFormat::Rgba
+                );
+          if (frame)
+            m_videoTextureFrame = pixels;
+          else {
+            m_video.pause(true);
+            m_status = "Could not allocate the video surface.";
+          }
+        } else {
+          frame = m_videoTexture.valid();
         }
-        if (m_videoTarget.valid()) {
-          m_video.render(m_videoTarget.id(), state.width, state.height, resize);
-          glFlush();
-          frame = true;
-        }
-        m_window.context().makeCurrent(m_window.target());
         if (frame) {
           auto image = std::make_unique<ImageNode>();
           image->setPosition(x, y);
           image->setSize(width, height);
-          image->setTextureId(m_videoTarget.colorTexture());
-          image->setTextureSize(state.width, state.height);
+          image->setTextureId(m_videoTexture.id);
+          image->setTextureSize(pixels->width, pixels->height);
           image->setFitMode(ImageFitMode::Contain);
           image->setRadius(Style::scaledRadius(Style::hoverRadius));
           parent.addChild(std::move(image));
@@ -363,6 +355,7 @@ namespace app {
     if (m_demoInteractionStep == 0) {
       click(Action::PlayVideo);
       require(!m_videoSource.empty(), "Clicking play must open the video");
+      require(state.volume == media::defaultPlaybackVolume, "New accounts start videos at the default volume");
     } else if (m_demoInteractionStep == 1) {
       require(state.error.empty(), "Native video must load successfully");
       if (state.loading || state.width == 0 || state.height == 0 || !state.playing || state.position <= 0) {
@@ -426,7 +419,7 @@ namespace app {
     } else if (m_demoInteractionStep == 9) {
       require(state.muted, "Native mute button works");
       m_window.key({XKB_KEY_Escape});
-    } else {
+    } else if (m_demoInteractionStep == 10) {
       require(!m_videoExpanded && !m_videoSource.empty(), "Collapse retains the playing video");
       if (m_window.fullscreen() != m_videoPreviousFullscreen) {
         m_window.invalidate();
@@ -434,6 +427,34 @@ namespace app {
       }
       closeVideo();
       require(!m_video.state().playing && m_videoSource.empty(), "Close releases playback state");
+      require(m_preferences.videoVolume == media::defaultPlaybackVolume, "Player changes stay local to the video");
+      openSettings();
+      selectSettingsPage("text");
+    } else if (m_demoInteractionStep == 11) {
+      const auto slider = m_widgets.at("user-account-slider:local:video_volume");
+      float x = 0, y = 0;
+      Node::mapToScene(slider, slider->width() / 2, slider->height() / 2, x, y);
+      y += m_window.titlebarHeight() - layout::Window::titlebarHeight;
+      m_window.motion(x, y);
+      m_window.click(x, y, BTN_LEFT);
+      m_window.motion(x + slider->width(), y);
+      m_window.released();
+      require(m_preferences.videoVolume == media::maximumPlaybackVolume, "Video volume slider reaches full volume");
+      activate({.action = Action::CloseSettings});
+    } else if (m_demoInteractionStep == 12) {
+      click(Action::PlayVideo);
+      require(!m_videoSource.empty() && state.volume == media::maximumPlaybackVolume, "Use the saved volume on open");
+    } else {
+      require(state.error.empty(), "The reopened video must load successfully");
+      if (!state.playing || state.position <= 0) {
+        m_window.invalidate();
+        return;
+      }
+      require(
+          state.volume == media::maximumPlaybackVolume && !state.muted,
+          "A fresh playback uses the configured volume and discards the previous mute"
+      );
+      closeVideo();
       std::clog << "Offline native video replay passed\n";
       m_window.close();
     }

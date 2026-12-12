@@ -12,10 +12,13 @@ mkdir "$work/deployer-source"
 tar -xzf "$work/deployer-source.tar.gz" --strip-components=1 -C "$work/deployer-source"
 patch -d "$work/deployer-source" -p1 < "$root/packaging/appimage/built-in-pixbuf.patch"
 patch -d "$work/deployer-source" -p1 < "$root/packaging/appimage/library-search.patch"
+patch -d "$work/deployer-source" -p1 < "$root/packaging/appimage/explicit-metadata.patch"
 cd "$work/deployer-source"
+runtime_arch=${RELEASE_ARCH:-$(uname -m)}
+CRESSIDA_APPIMAGE_TEST_RUNTIME="$work/tool/squashfs-root/usr/bin/runtime-$runtime_arch" \
 CGO_ENABLED=0 GOTOOLCHAIN=local GOVCS='*:off' GOPROXY=https://proxy.golang.org \
     GOMODCACHE="$work/go-modules" GOCACHE="$work/go-cache" \
-    go test -mod=readonly -buildvcs=false ./src/appimagetool -run '^TestPreferredLibrarySearch$'
+    go test -mod=readonly -buildvcs=false ./src/appimagetool -run '^(TestPreferredLibrarySearch|TestAppImageMetadata)$'
 CGO_ENABLED=0 GOTOOLCHAIN=local GOVCS='*:off' GOPROXY=https://proxy.golang.org \
     GOMODCACHE="$work/go-modules" GOCACHE="$work/go-cache" \
     go build -mod=readonly -trimpath -buildvcs=false \

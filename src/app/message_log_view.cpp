@@ -8,6 +8,10 @@
 namespace app {
   void
   ClientApplication::updateMessage(const std::string& channel, const std::string& id, const api::MessagePatch& patch) {
+    if (patch.poll)
+      invalidatePollVoters(channel, id);
+    else if (!patch.pollVotes.empty())
+      invalidatePollVoters(channel, id, patch.pollVotes);
     if (const auto state = m_pollUi.find({channel, id}); state != m_pollUi.end()
         && state->second.pending
         && ((patch.poll && *patch.poll && (*patch.poll)->resultsKnown)
@@ -99,8 +103,10 @@ namespace app {
         pending.completed = true;
         pending.error = "The source message was deleted before forwarding was confirmed.";
       }
-    for (const auto& id : ids)
+    for (const auto& id : ids) {
       m_pollUi.erase({channel, id});
+      invalidatePollVoters(channel, id);
+    }
     if (channel.empty() || ids.empty())
       return;
     const auto deleted = [&](const auto& message) { return std::ranges::find(ids, message.id) != ids.end(); };

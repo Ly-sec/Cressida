@@ -28,7 +28,9 @@ freezes, use your desktop's force-quit action.
 
 A connected [voice call](voice.md) also continues while the window is hidden.
 Voice activity can keep transmitting; mute or disconnect when you want to stop.
-Hiding the window releases push to talk.
+Hiding the window releases the focused push-to-talk shortcut.
+[Global voice shortcuts](keyboard-shortcuts.md#global-voice-shortcuts) keep
+working while hidden, including a held push-to-talk key.
 
 Tray support depends on your desktop. Some desktops need a compatible tray
 extension or panel applet.

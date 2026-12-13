@@ -42,6 +42,21 @@ namespace app {
     return found == defaultShortcuts.end() ? "Unassigned" : found->second;
   }
   bool ClientApplication::extendedPreference(const std::string& action) {
+    if (action == "global_voice_shortcuts") {
+      m_preferences.globalVoiceShortcuts = !m_preferences.globalVoiceShortcuts;
+      setGlobalShortcuts(m_preferences.globalVoiceShortcuts);
+      savePreferences();
+      return true;
+    }
+    if (action == "global_shortcuts_retry" || action == "global_shortcuts_configure") {
+      if (m_preferences.globalVoiceShortcuts && !m_demo) {
+        if (action == "global_shortcuts_retry")
+          setGlobalShortcuts(true);
+        else
+          m_globalShortcuts.configure();
+      }
+      return true;
+    }
     if (action == "spell_retry") {
       if (!m_demo)
         m_spellChecker.retryMissing();
@@ -220,10 +235,7 @@ namespace app {
       } else if (settingsVisible())
         return false;
       else if (name == "push_to_talk") {
-        if (!m_preferences.voice.pushToTalk
-            || (m_voiceState.phase != voice::Phase::Connected
-                && m_voiceState.phase != voice::Phase::WaitingForParticipants
-                && m_voiceState.phase != voice::Phase::Securing))
+        if (!canPushToTalk())
           return false;
         if (!m_voicePtt) {
           m_voicePtt = true;

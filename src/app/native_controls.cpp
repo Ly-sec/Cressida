@@ -225,7 +225,7 @@ namespace app {
       if (m_voiceMenuInput || m_inputEditMenu)
         closeContext();
       sharingRelease();
-      releasePushToTalk();
+      releaseFocusedPushToTalk();
       finishRailDrag(true);
     }
     if (focused)

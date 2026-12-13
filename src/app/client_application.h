@@ -17,6 +17,7 @@
 #include "app/emoji_catalog.h"
 #include "app/file_picker.h"
 #include "app/folder_motion.h"
+#include "app/global_shortcuts.h"
 #include "app/image_cache.h"
 #include "app/layout_metrics.h"
 #include "app/message_history.h"
@@ -1169,7 +1170,12 @@ namespace app {
     std::expected<std::string, std::string> applyVoiceCommand(VoiceCommand command);
     void configureVoice();
     void voiceTick();
+    bool canPushToTalk() const;
     void releasePushToTalk();
+    void releaseFocusedPushToTalk();
+    void setGlobalShortcuts(bool enabled);
+    void globalShortcutTick();
+    void globalVoiceAction(ShortcutEvent event);
     bool voiceBarVisible() const;
     std::size_t voiceMemberCount(const api::Channel& channel) const;
     float voiceMembersHeight(const api::Channel& channel) const;
@@ -1329,6 +1335,9 @@ namespace app {
     std::chrono::steady_clock::time_point m_lastVoiceRowClickAt{};
     voice::AudioState m_voiceAudioState;
     Timer m_voiceJoinTimer;
+    GlobalShortcuts m_globalShortcuts;
+    ShortcutStatus m_shortcutStatus;
+    bool m_globalPtt = false;
     bool m_voiceMuted = false, m_voiceDeafened = false, m_voicePtt = false;
     std::optional<bool> m_voiceMenuInput;
     std::string m_voiceMenuAccount;

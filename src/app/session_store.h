@@ -47,6 +47,7 @@ namespace app {
     bool desktopNotifications = true, notificationSounds = true;
     SoundSettings sounds;
     int notificationPrivacy = 0;
+    bool globalVoiceShortcuts = false;
     std::map<std::string, std::string> keybinds;
     bool desktopDecorations = true;
     WindowControlPreferences windowControls;

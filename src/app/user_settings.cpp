@@ -66,7 +66,7 @@ namespace app {
         {"text", "Text & Images", "APP SETTINGS",
          "default video volume playback spell check spelling dictionary languages"},
         {"notifications", "Notifications", "APP SETTINGS"},
-        {"keybinds", "Keybinds", "APP SETTINGS"},
+        {"keybinds", "Keybinds", "APP SETTINGS", "global shortcuts voice push to talk microphone mute deafen"},
         {"language", "Language", "APP SETTINGS"},
         {"advanced", "Advanced", "APP SETTINGS"},
         {"activity", "Activity Privacy", "ACTIVITY SETTINGS",
@@ -90,6 +90,7 @@ namespace app {
     rpcClear();
     m_rpcCustomExpanded = false;
     std::erase_if(m_settingsFields, [](const auto& entry) { return entry.first.starts_with("rpc:"); });
+    setGlobalShortcuts(false);
     m_voiceJoinTimer.stop();
     releasePushToTalk();
     m_client.voiceAudio()->stopTest();
@@ -1820,6 +1821,39 @@ namespace app {
       }
       cursor = customTop + customSize.height;
     } else if (m_settingsPage == "keybinds") {
+      section("Global shortcuts");
+      toggle(
+          "Global voice shortcuts", m_preferences.globalVoiceShortcuts, "global_voice_shortcuts",
+          "Ask your desktop to control voice while another window is focused or Cressida is in the tray."
+      );
+      if (m_preferences.globalVoiceShortcuts) {
+        using State = ShortcutStatus::State;
+        const auto state = m_shortcutStatus.state;
+        if (state == State::Ready) {
+          const std::string help = "Your desktop manages these keys. Deafen blocks both input and output.";
+          if (m_shortcutStatus.configurable)
+            rowAction(
+                actionRow("Desktop assignments", help), Action::Preference, "global_shortcuts_configure", "Configure"
+            );
+          else
+            row("Desktop assignments", help);
+          for (std::size_t i = 0; i < voiceShortcuts.size(); ++i) {
+            const auto& trigger = m_shortcutStatus.triggers[i];
+            row(voiceShortcuts[i].description, trigger.empty() ? "Unassigned" : trigger);
+          }
+        } else if (state == State::Waiting)
+          row("Waiting for your desktop", "Review the shortcut request if prompted.");
+        else
+          rowAction(
+              actionRow(
+                  "Global shortcuts inactive",
+                  state == State::Denied       ? "Your desktop did not approve the request."
+                      : state == State::Closed ? "The desktop shortcut session ended."
+                                               : "The desktop shortcut portal is unavailable."
+              ),
+              Action::Preference, "global_shortcuts_retry", "Retry"
+          );
+      }
       section("Application shortcuts");
       for (const auto& [id, title] :
            {std::pair{"settings", "Open settings"},

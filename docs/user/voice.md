@@ -77,7 +77,10 @@ Under **Microphone activation**, choose an **Input mode**:
 
 The built-in shortcut works while Cressida has keyboard focus. Releasing the
 shortcut, switching to another window, opening settings or hiding Cressida
-releases that hold.
+releases that hold. To keep using push to talk from another app or the tray,
+enable [global voice shortcuts](keyboard-shortcuts.md#global-voice-shortcuts). A
+global hold ends when you release its key, mute, deafen, disconnect or lose the
+desktop shortcut session.
 
 With voice activity selected, a connected call continues when the window is
 hidden in the tray. Use **Mute microphone** or **Disconnect voice** when you

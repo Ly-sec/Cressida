@@ -97,9 +97,48 @@ reminders.
 | ---------------- | ----------------------------------------------- |
 | Ctrl+Shift+Space | Hold to transmit when Push to talk is selected. |
 
-Change the shortcut under **Keybinds**. It works while Cressida has keyboard
-focus; switching windows or hiding Cressida releases it. See
-[Voice chat](voice.md) for activation and microphone settings.
+Change this shortcut under **Keybinds**. Switching windows or hiding Cressida
+releases the focused shortcut.
+
+### Global voice shortcuts
+
+To use voice controls from another window or the tray, open **Keybinds**, turn
+on **Global voice shortcuts** and approve the desktop request. This is off by
+default for each account. Your desktop needs the GlobalShortcuts portal and
+manages assignments for the application. Check **Desktop assignments** for the
+keys it accepted. Choose **Configure** when available or use your desktop's
+shortcut settings.
+
+| Action                 | Suggested keys   | Shortcut ID     |
+| ---------------------- | ---------------- | --------------- |
+| Toggle microphone mute | Ctrl+Shift+M     | `toggle-mute`   |
+| Toggle deafen          | Ctrl+Shift+D     | `toggle-deafen` |
+| Push to talk           | Ctrl+Shift+Space | `push-to-talk`  |
+| Mute microphone        | Unassigned       | `mute`          |
+| Unmute microphone      | Unassigned       | `unmute`        |
+| Deafen                 | Unassigned       | `deafen`        |
+| Undeafen               | Unassigned       | `undeafen`      |
+| Disconnect voice       | Unassigned       | `disconnect`    |
+
+Mute controls your microphone. Deafen blocks both input and output and keeps
+your microphone mute choice when you undeafen. For push to talk, select **Push
+to talk** in [Voice & Video](voice.md) and hold the assigned key during a call.
+The focused shortcut and the desktop shortcut are independent.
+
+On Umbriel, run `umbriel global-shortcuts` to see the application ID, active
+keys and conflicts. With the shortcut editor installed, run
+`umbriel global-shortcuts-configure` to change them. You can also use the IDs
+above in your Umbriel configuration. For example, if the application ID is
+`cressida`, these bindings give mute and unmute separate keys.
+
+```toml
+[global_shortcuts."cressida"]
+"mute" = "Ctrl+F9"
+"unmute" = "Ctrl+F10"
+```
+
+Turning the setting off or signing out ends the shortcut session. Your desktop
+may remember previous approvals and assignments.
 
 ## Image viewer
 

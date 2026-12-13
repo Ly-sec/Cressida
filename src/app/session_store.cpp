@@ -462,6 +462,8 @@ namespace app {
           value.value("corner_radius", Style::cornerRadiusDefaultPercent), 0, Style::cornerRadiusMaximumPercent
       );
       result.roleColors = result.roleColorMode != 2;
+      if (const auto option = value.find("global_voice_shortcuts"); option != value.end() && option->is_boolean())
+        result.globalVoiceShortcuts = option->get<bool>();
       if (value.contains("keybinds") && value["keybinds"].is_object() && value["keybinds"].size() <= 20)
         for (const auto& [key, chord] : value["keybinds"].items())
           if (key.size() <= 32 && chord.is_string() && chord.get_ref<const std::string&>().size() <= 80)
@@ -613,6 +615,7 @@ namespace app {
           {"role_color_mode", preferences.roleColors ? std::clamp(preferences.roleColorMode, 0, 1) : 2},
           {"message_group_spacing", preferences.messageGroupSpacing},
           {"notification_privacy", preferences.notificationPrivacy},
+          {"global_voice_shortcuts", preferences.globalVoiceShortcuts},
           {"keybinds", preferences.keybinds},
           {"channel_sidebar_width",
            std::isfinite(preferences.channelSidebarWidth) ? std::clamp(preferences.channelSidebarWidth, 200.0F, 480.0F)

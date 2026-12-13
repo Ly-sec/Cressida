@@ -636,6 +636,8 @@ int main() {
       };
       selected.cornerRadius = 0;
       selected.notificationPrivacy = 2;
+      require(!store.preferences("123").globalVoiceShortcuts, "Global voice shortcuts require opt-in");
+      selected.globalVoiceShortcuts = true;
       selected.keybinds = {{"settings", "Ctrl+Alt+s"}, {"quit", ""}};
       store.savePreferences("123", selected);
       const auto actual = store.preferences("123");
@@ -651,6 +653,8 @@ int main() {
               && actual.cornerRadius == 0
               && !actual.desktopNotifications
               && actual.notificationPrivacy == 2
+              && actual.globalVoiceShortcuts
+              && !store.preferences("456").globalVoiceShortcuts
               && actual.keybinds == selected.keybinds,
           "Client behavior and shortcuts persist per account"
       );

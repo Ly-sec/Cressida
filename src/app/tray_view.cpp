@@ -23,7 +23,7 @@ namespace app {
     stopVoiceMessagePlayback();
     stopVoiceMessageRecording();
     sharingRelease();
-    releasePushToTalk();
+    releaseFocusedPushToTalk();
     m_client.voiceAudio()->stopTest();
     // A window must remain reachable when the desktop has no tray host.
     if (!m_trayAvailable) {

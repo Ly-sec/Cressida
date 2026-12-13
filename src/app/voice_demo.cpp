@@ -379,6 +379,34 @@ namespace app {
       require(m_voicePtt, "Push to talk can be pressed again after release");
       m_window.focusChanged(false);
       require(!m_voicePtt, "Native focus loss cancels a held push-to-talk key");
+      const auto global = [this](VoiceShortcut action, bool pressed = true) { globalVoiceAction({action, pressed}); };
+      ptt();
+      global(VoiceShortcut::PushToTalk);
+      require(m_voicePtt && m_globalPtt, "Local and global holds coexist");
+      m_window.focusChanged(false);
+      m_window.keyReleased(XKB_KEY_Control_L);
+      require(m_globalPtt && !m_voicePtt, "Global speech remains held outside the window");
+      global(VoiceShortcut::PushToTalk, false);
+      require(!m_globalPtt, "A portal release stops global speech");
+      global(VoiceShortcut::PushToTalk);
+      global(VoiceShortcut::Mute);
+      global(VoiceShortcut::Mute);
+      global(VoiceShortcut::PushToTalk);
+      require(!m_globalPtt && m_voiceMuted, "Explicit mute is idempotent and blocks global speech");
+      global(VoiceShortcut::Deafen);
+      global(VoiceShortcut::Unmute);
+      global(VoiceShortcut::PushToTalk);
+      require(!m_globalPtt && !m_voiceMuted && m_voiceDeafened, "Unmute respects deafen");
+      global(VoiceShortcut::Undeafen);
+      global(VoiceShortcut::ToggleMute);
+      global(VoiceShortcut::ToggleDeafen);
+      require(m_voiceMuted && m_voiceDeafened, "Global toggles update both voice controls");
+      global(VoiceShortcut::ToggleMute);
+      global(VoiceShortcut::ToggleDeafen);
+      global(VoiceShortcut::PushToTalk);
+      require(m_globalPtt, "Global push to talk resumes only on another press");
+      setGlobalShortcuts(false);
+      require(!m_globalPtt, "Disabling the portal drops its hold");
       for (auto& participant : m_voiceState.participants)
         participant.speaking = false;
       break;
@@ -446,7 +474,9 @@ namespace app {
       require(m_voicePtt, "The native shortcut also works in a joined solo channel");
       command(VoiceCommand::InputMuteOff);
       require(!m_voicePtt && !m_voiceMuted, "A mute command releases the native shortcut in a solo call");
-      clickAction(Action::VoiceAction, "leave");
+      globalVoiceAction({VoiceShortcut::PushToTalk, true});
+      globalVoiceAction({VoiceShortcut::Disconnect, true});
+      require(!m_globalPtt, "Global disconnect releases a held microphone");
       break;
     }
     case 16:

@@ -18,9 +18,89 @@ namespace app {
     constexpr std::size_t maximumVisibleVoiceNames = 3;
   } // namespace
   bool ClientApplication::voiceBarVisible() const { return m_voiceState.phase != voice::Phase::Disconnected; }
-  void ClientApplication::releasePushToTalk() {
+  bool ClientApplication::canPushToTalk() const {
+    return m_preferences.voice.pushToTalk
+        && !m_voiceMuted
+        && !m_voiceDeafened
+        && (m_voiceState.phase == voice::Phase::Connected
+            || m_voiceState.phase == voice::Phase::WaitingForParticipants
+            || m_voiceState.phase == voice::Phase::Securing);
+  }
+  void ClientApplication::releaseFocusedPushToTalk() {
     if (!m_voicePtt)
       return;
+    m_voicePtt = false;
+    m_voicePttKey = 0;
+    configureVoice();
+  }
+  void ClientApplication::setGlobalShortcuts(bool enabled) {
+    if (m_globalPtt) {
+      m_globalPtt = false;
+      configureVoice();
+    }
+    m_shortcutStatus = {};
+    if (enabled && !m_account.id.empty() && !m_demo) {
+      m_shortcutStatus.state = ShortcutStatus::State::Waiting;
+      m_globalShortcuts.start();
+    } else {
+      m_globalShortcuts.stop();
+      if (enabled)
+        m_shortcutStatus.state = ShortcutStatus::State::Unavailable;
+    }
+    m_window.invalidate();
+  }
+  void ClientApplication::globalShortcutTick() {
+    auto update = m_globalShortcuts.poll();
+    if (!update || m_account.id.empty() || !m_preferences.globalVoiceShortcuts)
+      return;
+    m_shortcutStatus = std::move(update->status);
+    if (m_shortcutStatus.state != ShortcutStatus::State::Ready)
+      globalVoiceAction({VoiceShortcut::PushToTalk, false});
+    else
+      for (auto event : update->events)
+        globalVoiceAction(event);
+    m_window.invalidate();
+  }
+  void ClientApplication::globalVoiceAction(ShortcutEvent event) {
+    if (event.action == VoiceShortcut::PushToTalk) {
+      const bool transmit = event.pressed && canPushToTalk() && m_shortcutCapture.empty();
+      if (transmit != m_globalPtt) {
+        m_globalPtt = transmit;
+        configureVoice();
+      }
+      return;
+    }
+    if (!event.pressed || !m_shortcutCapture.empty())
+      return;
+    switch (event.action) {
+    case VoiceShortcut::ToggleMute:
+      voiceAction("mute");
+      break;
+    case VoiceShortcut::Mute:
+    case VoiceShortcut::Unmute:
+      if (m_voiceMuted != (event.action == VoiceShortcut::Mute))
+        voiceAction("mute");
+      break;
+    case VoiceShortcut::ToggleDeafen:
+      voiceAction("deafen");
+      break;
+    case VoiceShortcut::Deafen:
+    case VoiceShortcut::Undeafen:
+      if (m_voiceDeafened != (event.action == VoiceShortcut::Deafen))
+        voiceAction("deafen");
+      break;
+    case VoiceShortcut::Disconnect:
+      if (voiceBarVisible())
+        voiceAction("leave");
+      break;
+    case VoiceShortcut::PushToTalk:
+      break;
+    }
+  }
+  void ClientApplication::releasePushToTalk() {
+    if (!m_voicePtt && !m_globalPtt)
+      return;
+    m_globalPtt = false;
     m_voicePtt = false;
     m_voicePttKey = 0;
     configureVoice();
@@ -54,7 +134,7 @@ namespace app {
     auto settings = m_preferences.voice;
     settings.muted = m_voiceMuted;
     settings.deafened = m_voiceDeafened;
-    settings.pttPressed = m_voicePtt;
+    settings.pttPressed = m_voicePtt || m_globalPtt;
     m_client.configureVoice(std::move(settings));
   }
   void ClientApplication::voiceTick() {
@@ -273,7 +353,7 @@ namespace app {
     );
     form.section("Microphone activation");
     form.choose(
-        "voice-input-mode", "Input mode", "Push-to-talk works while Cressida has keyboard focus.",
+        "voice-input-mode", "Input mode", "Set focused or global push-to-talk shortcuts under Keybinds.",
         {"Voice activity", "Push to talk"}, settings.pushToTalk ? 1 : 0, [this](std::size_t index) {
           releasePushToTalk();
           m_preferences.voice.pushToTalk = index == 1;
@@ -281,7 +361,7 @@ namespace app {
         }
     );
     if (settings.pushToTalk)
-      form.row("Push-to-talk shortcut", shortcutLabel("push_to_talk") + ". Change it under Keybinds.");
+      form.row("Focused push-to-talk shortcut", shortcutLabel("push_to_talk") + ". Change it under Keybinds.");
     else
       form.slider(
           "voice-threshold", "Activity threshold", "Transmit when the microphone level exceeds this threshold.",

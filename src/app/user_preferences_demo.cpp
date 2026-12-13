@@ -95,6 +95,10 @@ namespace app {
     switch (step) {
     case 0:
       require(m_settingsPage == "keybinds", "Shortcuts replay starts on its native settings page");
+      require(!m_preferences.globalVoiceShortcuts, "Desktop shortcuts default to off");
+      click("toggle:global_voice_shortcuts");
+      require(m_preferences.globalVoiceShortcuts, "Global shortcuts can be enabled in Keybinds");
+      extendedPreference("global_voice_shortcuts");
       record("settings");
       break;
     case 1:

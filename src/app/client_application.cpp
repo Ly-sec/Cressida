@@ -122,6 +122,7 @@ namespace app {
     m_window.setTextInputDispatcher(&m_controlInput);
     m_window.auxiliaryFds = [this] {
       std::vector<int> descriptors{m_spellChecker.eventFd(), m_rpc.eventFd(), m_updater.eventFd()};
+      descriptors.push_back(m_globalShortcuts.eventFd());
       descriptors.push_back(m_voiceMessagePlayer.eventFd());
       descriptors.push_back(m_voiceMessageRecorder.eventFd());
       descriptors.push_back(m_notificationSounds.eventFd());
@@ -472,7 +473,7 @@ namespace app {
           || symbol == XKB_KEY_Alt_R
           || symbol == XKB_KEY_Super_L
           || symbol == XKB_KEY_Super_R)
-        releasePushToTalk();
+        releaseFocusedPushToTalk();
     };
     m_window.focusChanged = [this](bool focused) { windowFocusChanged(focused); };
     m_window.animate = [this] {
@@ -4835,6 +4836,7 @@ namespace app {
     }
     updateTick();
     voiceMessageTick();
+    globalShortcutTick();
     rpcTick();
     voiceTick();
     sharingTick();
@@ -5134,6 +5136,7 @@ namespace app {
           m_savingProfile = m_loadingProfile = false;
           m_desiredPresence.clear();
           m_preferences = m_sessionStore.preferences(m_account.id);
+          setGlobalShortcuts(m_preferences.globalVoiceShortcuts);
           m_spellChecker.reset();
           m_spellChecker.configure(m_preferences.spelling);
           m_showMembers = m_preferences.showMembers;

@@ -131,8 +131,16 @@ output. Disconnect before using **Start test** to check your microphone locally.
 
 Confirm that your microphone is not muted and that you are not deafened. In
 voice activity mode, lower the activity threshold if speech does not transmit.
-In push-to-talk mode, hold the configured shortcut while Cressida has keyboard
-focus. Server permissions or a server mute can also prevent speaking.
+In push-to-talk mode, hold the focused shortcut while Cressida has keyboard
+focus or enable
+[global voice shortcuts](keyboard-shortcuts.md#global-voice-shortcuts). Server
+permissions or a server mute can also prevent speaking.
+
+If a global shortcut does nothing, check **Keybinds** for the assignment your
+desktop accepted. Assign a free key if it shows **Unassigned**. If the session
+ended or approval was declined, choose **Retry**. If the portal is unavailable,
+check that your desktop portal backend supports GlobalShortcuts. The focused
+shortcut still works without it.
 
 **Voice connected** with **No other participants** means the channel is ready
 and you are alone. Your microphone can show local activity; audio waits for

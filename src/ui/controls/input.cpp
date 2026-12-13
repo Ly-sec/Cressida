@@ -510,7 +510,11 @@ void Input::setPasswordMode(bool enabled) {
 }
 
 void Input::setMultilineCenterWhenFits(bool enabled) {
+  if (m_multilineCenterWhenFits == enabled)
+    return;
   m_multilineCenterWhenFits = enabled;
+  // Center a single draft line using font metrics even when spelling changes its ink bounds.
+  m_label->setBaselineMode(enabled ? LabelBaselineMode::TextFixedHeight : LabelBaselineMode::Text);
   markLayoutDirty();
 }
 float Input::multilineTextTop() const noexcept {

@@ -291,6 +291,8 @@ namespace app {
   }
 
   void ChatInput::setSpelling(std::shared_ptr<const SpellingResult> spelling) {
+    if (spelling && spelling->mistakes.empty())
+      spelling.reset();
     if (m_spelling == spelling)
       return;
     m_spelling = std::move(spelling);

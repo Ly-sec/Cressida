@@ -33,7 +33,10 @@ namespace app {
   class ChatInput : public Input {
   public:
     ChatInput();
-    void setSpelling(std::shared_ptr<const SpellingResult> spelling);
+    void setSpelling(
+        std::shared_ptr<const SpellingResult> spelling, std::optional<SpellingResult::Range> activeWord = std::nullopt
+    );
+    std::optional<SpellingResult::Range> misspellingAt(std::size_t offset) const;
     using EmojiResolver = std::function<std::string(std::string_view)>;
     void setEmojiResolver(EmojiResolver resolver) { m_emojiResolver = std::move(resolver); }
     bool completeEmojiShortcodes(std::string_view inserted = ":");
@@ -42,6 +45,8 @@ namespace app {
   private:
     EmojiResolver m_emojiResolver;
     std::shared_ptr<const SpellingResult> m_spelling;
+    std::optional<SpellingResult::Range> m_activeWord;
+    std::vector<SpellingResult::Range> m_misspellings;
     std::string m_styledSource;
     std::vector<unsigned> m_styles;
     bool m_styledPreedit = false;

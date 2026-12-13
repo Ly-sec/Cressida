@@ -120,7 +120,26 @@ namespace app {
       return result;
     }
 
-    void inspect(SpellingResult& result, const Engines& engines, const std::set<std::string>& words) {
+    std::pair<const char*, bool> spellingWordEnd(const char* begin, const char* limit) {
+      bool numeric = false;
+      const char* at = begin;
+      while (at < limit) {
+        const auto ch = g_utf8_get_char(at);
+        const char* next = g_utf8_next_char(at);
+        if (!g_unichar_isalnum(ch)
+            && !g_unichar_ismark(ch)
+            && !((ch == '\'' || ch == U'’') && next < limit && g_unichar_isalpha(g_utf8_get_char(next))))
+          break;
+        numeric |= g_unichar_isdigit(ch);
+        at = next;
+      }
+      return {at, numeric};
+    }
+
+    void inspect(
+        SpellingResult& result, const Engines& engines, const std::set<std::string>& words,
+        std::optional<SpellingResult::Range> activeWord
+    ) {
       const auto& text = result.source;
       if (engines.empty() || !g_utf8_validate(text.data(), text.size(), nullptr))
         return;
@@ -158,18 +177,10 @@ namespace app {
         at = g_utf8_next_char(data + at) - data;
         if (!g_unichar_isalnum(ch))
           continue;
-        bool numeric = g_unichar_isdigit(ch);
-        while (at < text.size()) {
-          const auto c = g_utf8_get_char(data + at);
-          const char* next = g_utf8_next_char(data + at);
-          if (!g_unichar_isalnum(c)
-              && !g_unichar_ismark(c)
-              && !((c == '\'' || c == U'’') && g_unichar_isalpha(g_utf8_get_char(next))))
-            break;
-          numeric |= g_unichar_isdigit(c);
-          at = next - data;
-        }
+        const auto [end, numeric] = spellingWordEnd(data + begin, data + text.size());
+        at = end - data;
         if (numeric
+            || (activeWord && activeWord->begin < at && begin < activeWord->end)
             || at - begin > SpellingPreferences::maxWordBytes
             || (styles[begin] & (ComposerMarker | ComposerLink | ComposerCode)))
           continue;
@@ -183,9 +194,32 @@ namespace app {
     }
   } // namespace
 
+  std::optional<SpellingResult::Range> spellingWordAtCaret(const std::string& text, std::size_t caret) {
+    const char* data = text.c_str();
+    for (const char* at = data; at < data + std::min(caret, text.size());) {
+      const char* begin = at;
+      if (!g_unichar_isalnum(g_utf8_get_char(at))) {
+        at = g_utf8_next_char(at);
+        continue;
+      }
+      at = spellingWordEnd(at, data + text.size()).first;
+      // A trailing apostrophe can become part of a contraction on the next keystroke.
+      if (const auto ch = g_utf8_get_char(at); ch == '\'' || ch == U'’') {
+        const char* next = g_utf8_next_char(at);
+        if (next == data + caret)
+          at = next;
+      }
+      if (caret <= static_cast<std::size_t>(at - data))
+        return SpellingResult::Range{static_cast<std::size_t>(begin - data), static_cast<std::size_t>(at - data)};
+    }
+    return std::nullopt;
+  }
+
   struct SpellChecker::Worker {
     struct Field {
-      std::string source;
+      std::string source, completedText;
+      std::optional<SpellingResult::Range> activeWord;
+      bool pending = false;
       std::shared_ptr<const SpellingResult> result;
     };
     process::WakeEvent wake;
@@ -248,7 +282,7 @@ namespace app {
       const auto pending = [&] {
         return std::ranges::find_if(fields, [](const auto& item) {
           const auto& request = item.second;
-          return !request.result || request.result->source != request.source;
+          return request.pending;
         });
       };
       while (ready.wait(lock, stop, [&] {
@@ -308,14 +342,20 @@ namespace app {
           const auto id = it->first;
           auto result = std::make_shared<SpellingResult>();
           result->source = it->second.source;
+          const auto activeWord = it->second.activeWord;
           auto words = settings->words;
           words.insert(ignored.begin(), ignored.end());
           lock.unlock();
-          inspect(*result, engines, words);
+          inspect(*result, engines, words, activeWord);
           lock.lock();
-          if (generation != revision || !fields.contains(id) || fields.at(id).source != result->source)
+          const auto current = fields.find(id);
+          if (generation != revision
+              || current == fields.end()
+              || current->second.source != result->source
+              || current->second.activeWord != activeWord)
             continue;
-          fields.at(id).result = std::move(result);
+          current->second.pending = false;
+          current->second.result = std::move(result);
         }
         changed = true;
         (void)wake.signal();
@@ -396,19 +436,31 @@ namespace app {
     m_worker->invalidate(false);
   }
 
-  std::shared_ptr<const SpellingResult>
-  SpellChecker::check(const std::string& field, const std::string& source, bool keepPrevious) {
+  std::shared_ptr<const SpellingResult> SpellChecker::check(
+      const std::string& field, const std::string& source, bool keepPrevious,
+      std::optional<SpellingResult::Range> activeWord
+  ) {
     std::lock_guard lock(m_worker->mutex);
     if (source.empty() || source.size() > maximumComposerBytes || m_worker->languages.active.empty()) {
       m_worker->fields.erase(field);
       return {};
     }
     auto& request = m_worker->fields[field];
-    if (request.source != source) {
+    auto completedText = source;
+    if (activeWord)
+      completedText.erase(activeWord->begin, activeWord->end - activeWord->begin);
+    if (request.completedText != completedText) {
       request.source = source;
-      m_worker->ready.notify_one();
+      request.completedText = std::move(completedText);
+      request.activeWord = activeWord;
+      request.pending = !request.completedText.empty();
+      if (request.pending)
+        m_worker->ready.notify_one();
+      else
+        request.result.reset();
     }
-    return keepPrevious || (request.result && request.result->source == source) ? request.result : nullptr;
+    return keepPrevious || (request.result && request.result->source == source && !request.pending) ? request.result
+                                                                                                    : nullptr;
   }
 
   std::optional<std::vector<std::string>> SpellChecker::suggestions(const std::string& word) {

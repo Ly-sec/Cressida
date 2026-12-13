@@ -147,19 +147,14 @@ namespace app {
       };
       const auto separator = [&] { m_contextEntries.push_back({.separator = true}); };
       if (const auto offset = at->second->characterAt(x - left, sceneY - top)) {
-        if (const auto spelling = m_spellChecker.check(id, target->value)) {
-          for (const auto& range : spelling->mistakes) {
-            if (*offset < range.begin || *offset >= range.end)
-              continue;
-            m_spellingRange = range;
-            add(SpellingPending, "Checking spelling…", "", false);
-            const bool canLearn = m_preferences.spelling.words.size() < SpellingPreferences::maxWords;
-            add(LearnWord, canLearn ? "Add to Dictionary" : "Dictionary full", "plus", canLearn);
-            add(IgnoreWord, "Ignore Word", "eye-off", true);
-            separator();
-            refreshSpellingMenu();
-            break;
-          }
+        if (const auto range = static_cast<ChatInput&>(*at->second).misspellingAt(*offset)) {
+          m_spellingRange = range;
+          add(SpellingPending, "Checking spelling…", "", false);
+          const bool canLearn = m_preferences.spelling.words.size() < SpellingPreferences::maxWords;
+          add(LearnWord, canLearn ? "Add to Dictionary" : "Dictionary full", "plus", true);
+          add(IgnoreWord, "Ignore Word", "eye-off", true);
+          separator();
+          refreshSpellingMenu();
         }
       }
       add(Undo, "Undo", "arrow-back-up", at->second->canEdit(Input::EditCommand::Undo));
@@ -1011,14 +1006,14 @@ namespace app {
       require(bar && !bar->visible(), "The scrollbar disappears when the draft fits");
       if (m_demoOverlay.ends_with("-spelling")) {
         m_inputs.at("composer")->selectAll();
-        pasteControl("composer", "hello 👋 wrold");
-        m_spellChecker.check("composer", m_drafts.at(m_channelId));
+        pasteControl("composer", "hello 👋 wrold ");
       }
       break;
     }
     case 35: {
       if (m_demoOverlay.ends_with("-spelling")) {
-        if (!m_spellChecker.check("composer", m_drafts.at(m_channelId))) {
+        const auto& composer = static_cast<const ChatInput&>(*m_inputs.at("composer"));
+        if (!composer.misspellingAt(composer.value().find("wrold"))) {
           --m_demoInteractionStep;
           break;
         }
@@ -1037,9 +1032,9 @@ namespace app {
         }
         require(m_contextEntries.front().label == "world", "The worker publishes a suggestion in the open menu");
         menuClick(SuggestFirst);
-        require(m_drafts.at(m_channelId) == "hello 👋 world", "A correction preserves adjacent emoji and text");
+        require(m_drafts.at(m_channelId) == "hello 👋 world ", "A correction preserves adjacent emoji and text");
         onKey({.symbol = XKB_KEY_z, .control = true});
-        require(m_drafts.at(m_channelId) == "hello 👋 wrold", "Undo restores the typo in one edit");
+        require(m_drafts.at(m_channelId) == "hello 👋 wrold ", "Undo restores the typo in one edit");
         m_window.close();
       } else {
         require(!m_preferences.spelling.enabled, "Spell checking starts off");

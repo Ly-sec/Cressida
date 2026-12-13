@@ -135,7 +135,10 @@ namespace app {
       g_free(markup);
       return result;
     }
-    void markMisspellings(std::string_view source, const SpellingResult& spelling, std::vector<unsigned>& styles) {
+    void markMisspellings(
+        std::string_view source, const SpellingResult& spelling, std::optional<SpellingResult::Range> activeWord,
+        std::vector<unsigned>& styles, std::vector<SpellingResult::Range>& misspellings
+    ) {
       const std::string_view checked = spelling.source;
       const bool draftChanged = source != checked;
       const auto prefix = static_cast<std::size_t>(std::ranges::mismatch(source, checked).in1 - source.begin());
@@ -162,8 +165,10 @@ namespace app {
               || (end < source.size() && wordCharacter(source.data() + end)))
             continue;
         }
-        if (styles[begin] & (ComposerMarker | ComposerLink | ComposerCode))
+        if ((activeWord && activeWord->begin < end && begin < activeWord->end)
+            || (styles[begin] & (ComposerMarker | ComposerLink | ComposerCode)))
           continue;
+        misspellings.push_back({begin, end});
         for (auto i = begin; i < end; ++i)
           styles[i] |= ComposerMisspelled;
       }
@@ -314,19 +319,30 @@ namespace app {
             m_styledSource = source;
             m_styledPreedit = hasPreedit();
             m_styles = composerPreviewStyles(source);
+            m_misspellings.clear();
             if (!m_styledPreedit && m_spelling)
-              markMisspellings(source, *m_spelling, m_styles);
+              markMisspellings(source, *m_spelling, m_activeWord, m_styles, m_misspellings);
           }
           return composerPreviewMarkup(source, presentation, m_styles, begin, end);
         }
     );
   }
 
-  void ChatInput::setSpelling(std::shared_ptr<const SpellingResult> spelling) {
+  std::optional<SpellingResult::Range> ChatInput::misspellingAt(std::size_t offset) const {
+    for (const auto& range : m_misspellings)
+      if (range.begin <= offset && offset < range.end)
+        return range;
+    return std::nullopt;
+  }
+
+  void ChatInput::setSpelling(
+      std::shared_ptr<const SpellingResult> spelling, std::optional<SpellingResult::Range> activeWord
+  ) {
     if (spelling && spelling->mistakes.empty())
       spelling.reset();
-    if (m_spelling == spelling)
+    if (m_spelling == spelling && (!spelling || m_activeWord == activeWord))
       return;
+    m_activeWord = activeWord;
     m_spelling = std::move(spelling);
     m_styledSource.clear();
     refreshTextPresentation();

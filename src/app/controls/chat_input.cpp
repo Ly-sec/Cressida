@@ -7,6 +7,7 @@
 #include <map>
 #include <md4c.h>
 #include <numeric>
+#include <ranges>
 
 namespace app {
   namespace {
@@ -133,6 +134,44 @@ namespace app {
       std::string result(markup);
       g_free(markup);
       return result;
+    }
+    void markMisspellings(
+        std::string_view source, const SpellingResult& spelling, std::optional<SpellingResult::Range> activeWord,
+        std::vector<unsigned>& styles, std::vector<SpellingResult::Range>& misspellings
+    ) {
+      const std::string_view checked = spelling.source;
+      const bool draftChanged = source != checked;
+      const auto prefix = static_cast<std::size_t>(std::ranges::mismatch(source, checked).in1 - source.begin());
+      const auto remaining = source.substr(prefix);
+      const auto suffix = static_cast<std::size_t>(
+          std::ranges::mismatch(remaining | std::views::reverse, checked.substr(prefix) | std::views::reverse).in1
+          - remaining.rbegin()
+      );
+      const auto wordCharacter = [](const char* at) {
+        if (!at)
+          return false;
+        const auto ch = g_utf8_get_char(at);
+        return g_unichar_isalnum(ch) || g_unichar_ismark(ch) || ch == '\'' || ch == U'’';
+      };
+      for (auto [begin, end] : spelling.mistakes) {
+        if (draftChanged) {
+          if (begin >= checked.size() - suffix) {
+            begin = source.size() - (checked.size() - begin);
+            end = source.size() - (checked.size() - end);
+          } else if (end > prefix)
+            continue;
+          // The bytes survived, but typing next to them may have changed the word.
+          if ((begin && wordCharacter(g_utf8_find_prev_char(source.data(), source.data() + begin)))
+              || (end < source.size() && wordCharacter(source.data() + end)))
+            continue;
+        }
+        if ((activeWord && activeWord->begin < end && begin < activeWord->end)
+            || (styles[begin] & (ComposerMarker | ComposerLink | ComposerCode)))
+          continue;
+        misspellings.push_back({begin, end});
+        for (auto i = begin; i < end; ++i)
+          styles[i] |= ComposerMisspelled;
+      }
     }
     std::string inkAttributes(unsigned ink) {
       std::string result;
@@ -280,19 +319,30 @@ namespace app {
             m_styledSource = source;
             m_styledPreedit = hasPreedit();
             m_styles = composerPreviewStyles(source);
-            if (!m_styledPreedit && m_spelling && m_spelling->source == source)
-              for (const auto& [first, last] : m_spelling->mistakes)
-                for (auto i = first; i < last && i < m_styles.size(); ++i)
-                  m_styles[i] |= ComposerMisspelled;
+            m_misspellings.clear();
+            if (!m_styledPreedit && m_spelling)
+              markMisspellings(source, *m_spelling, m_activeWord, m_styles, m_misspellings);
           }
           return composerPreviewMarkup(source, presentation, m_styles, begin, end);
         }
     );
   }
 
-  void ChatInput::setSpelling(std::shared_ptr<const SpellingResult> spelling) {
-    if (m_spelling == spelling)
+  std::optional<SpellingResult::Range> ChatInput::misspellingAt(std::size_t offset) const {
+    for (const auto& range : m_misspellings)
+      if (range.begin <= offset && offset < range.end)
+        return range;
+    return std::nullopt;
+  }
+
+  void ChatInput::setSpelling(
+      std::shared_ptr<const SpellingResult> spelling, std::optional<SpellingResult::Range> activeWord
+  ) {
+    if (spelling && spelling->mistakes.empty())
+      spelling.reset();
+    if (m_spelling == spelling && (!spelling || m_activeWord == activeWord))
       return;
+    m_activeWord = activeWord;
     m_spelling = std::move(spelling);
     m_styledSource.clear();
     refreshTextPresentation();

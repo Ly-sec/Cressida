@@ -899,10 +899,14 @@ namespace app {
       if (id == "composer")
         input.scrollTextToStart();
     }
-    if (id == "composer" || id == "message-edit")
+    if (id == "composer" || id == "message-edit") {
+      std::optional<SpellingResult::Range> activeWord;
+      if (m_preferences.spelling.enabled && !input.hasPreedit() && input.inputArea()->focused())
+        activeWord = spellingWordAtCaret(input.value(), input.textInputState().cursor);
       static_cast<ChatInput&>(input).setSpelling(
-          input.hasPreedit() ? nullptr : m_spellChecker.check(id, input.value())
+          input.hasPreedit() ? nullptr : m_spellChecker.check(id, input.value(), true, activeWord), activeWord
       );
+    }
     if (id == "composer"
         || id == "message-edit"
         || id == "forum-body"

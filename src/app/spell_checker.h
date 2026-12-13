@@ -16,10 +16,13 @@ namespace app {
   struct SpellingResult {
     struct Range {
       std::size_t begin, end;
+      bool operator==(const Range&) const = default;
     };
     std::string source;
     std::vector<Range> mistakes;
   };
+
+  std::optional<SpellingResult::Range> spellingWordAtCaret(const std::string& text, std::size_t caret);
 
   class SpellChecker {
   public:
@@ -42,7 +45,10 @@ namespace app {
     void retryMissing();
     Download downloadStatus() const;
     void ignore(const std::string& word);
-    std::shared_ptr<const SpellingResult> check(const std::string& field, const std::string& source);
+    std::shared_ptr<const SpellingResult> check(
+        const std::string& field, const std::string& source, bool keepPrevious = false,
+        std::optional<SpellingResult::Range> activeWord = std::nullopt
+    );
     std::optional<std::vector<std::string>> suggestions(const std::string& word);
 
   private:

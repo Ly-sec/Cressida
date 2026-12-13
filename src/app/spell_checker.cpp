@@ -396,9 +396,8 @@ namespace app {
     m_worker->invalidate(false);
   }
 
-  std::shared_ptr<const SpellingResult> SpellChecker::check(
-      const std::string& field, const std::string& source, bool keepPrevious
-  ) {
+  std::shared_ptr<const SpellingResult>
+  SpellChecker::check(const std::string& field, const std::string& source, bool keepPrevious) {
     std::lock_guard lock(m_worker->mutex);
     if (source.empty() || source.size() > maximumComposerBytes || m_worker->languages.active.empty()) {
       m_worker->fields.erase(field);

@@ -42,9 +42,8 @@ namespace app {
     void retryMissing();
     Download downloadStatus() const;
     void ignore(const std::string& word);
-    std::shared_ptr<const SpellingResult> check(
-        const std::string& field, const std::string& source, bool keepPrevious = false
-    );
+    std::shared_ptr<const SpellingResult>
+    check(const std::string& field, const std::string& source, bool keepPrevious = false);
     std::optional<std::vector<std::string>> suggestions(const std::string& word);
 
   private:

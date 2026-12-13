@@ -140,9 +140,10 @@ namespace app {
       const bool draftChanged = source != checked;
       const auto prefix = static_cast<std::size_t>(std::ranges::mismatch(source, checked).in1 - source.begin());
       const auto remaining = source.substr(prefix);
-      const auto suffix = static_cast<std::size_t>(std::ranges::mismatch(
-          remaining | std::views::reverse, checked.substr(prefix) | std::views::reverse
-      ).in1 - remaining.rbegin());
+      const auto suffix = static_cast<std::size_t>(
+          std::ranges::mismatch(remaining | std::views::reverse, checked.substr(prefix) | std::views::reverse).in1
+          - remaining.rbegin()
+      );
       const auto wordCharacter = [](const char* at) {
         if (!at)
           return false;

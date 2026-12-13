@@ -581,6 +581,7 @@ namespace app {
     });
     TextInputEdit edit;
     edit.hasCommitText = true;
+    bool showDraftStart = false;
     if (id == "composer") {
       const auto state = input->second->textInputState();
       const auto selected = std::max(state.anchor, state.cursor) - std::min(state.anchor, state.cursor);
@@ -590,9 +591,12 @@ namespace app {
         m_window.invalidate();
         return;
       }
+      showDraftStart = static_cast<std::size_t>(selected) == input->second->value().size();
     }
     edit.commitText = std::move(text);
     input->second->textInputApplyEdit(edit);
+    if (showDraftStart)
+      input->second->scrollTextToStart();
     m_window.invalidate();
   }
   Input& ClientApplication::inputControl(
@@ -626,8 +630,10 @@ namespace app {
       field->setFontSize(Style::fontSizeBody);
       field->setMultiline(multiline);
       field->setMultilineCenterWhenFits(id == "composer");
-      if (id == "composer")
+      if (id == "composer") {
         field->setHorizontalPadding(Style::spaceXs);
+        field->enableTextScrollbar();
+      }
       field->setPasswordMode(password);
       field->setSubmitOnEnter(id == "composer");
       field->setOnFocusGain([this, id] {
@@ -888,8 +894,11 @@ namespace app {
         || id.starts_with("slash-field:")
         || id == "slash-options"
     );
-    if (input.value() != value)
+    if (input.value() != value) {
       input.setValue(value);
+      if (id == "composer")
+        input.scrollTextToStart();
+    }
     if (id == "composer" || id == "message-edit")
       static_cast<ChatInput&>(input).setSpelling(
           input.hasPreedit() ? nullptr : m_spellChecker.check(id, input.value(), true)

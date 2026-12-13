@@ -246,7 +246,10 @@ namespace app {
       Engines engines;
       std::unique_lock lock(mutex);
       const auto pending = [&] {
-        return std::ranges::find_if(fields, [](const auto& item) { return !item.second.result; });
+        return std::ranges::find_if(fields, [](const auto& item) {
+          const auto& request = item.second;
+          return !request.result || request.result->source != request.source;
+        });
       };
       while (ready.wait(lock, stop, [&] {
         return reload || (!word.empty() && !candidates) || pending() != fields.end();
@@ -393,7 +396,9 @@ namespace app {
     m_worker->invalidate(false);
   }
 
-  std::shared_ptr<const SpellingResult> SpellChecker::check(const std::string& field, const std::string& source) {
+  std::shared_ptr<const SpellingResult> SpellChecker::check(
+      const std::string& field, const std::string& source, bool keepPrevious
+  ) {
     std::lock_guard lock(m_worker->mutex);
     if (source.empty() || source.size() > maximumComposerBytes || m_worker->languages.active.empty()) {
       m_worker->fields.erase(field);
@@ -401,10 +406,10 @@ namespace app {
     }
     auto& request = m_worker->fields[field];
     if (request.source != source) {
-      request = {.source = source};
+      request.source = source;
       m_worker->ready.notify_one();
     }
-    return request.result;
+    return keepPrevious || (request.result && request.result->source == source) ? request.result : nullptr;
   }
 
   std::optional<std::vector<std::string>> SpellChecker::suggestions(const std::string& word) {

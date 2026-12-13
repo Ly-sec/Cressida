@@ -892,7 +892,7 @@ namespace app {
       input.setValue(value);
     if (id == "composer" || id == "message-edit")
       static_cast<ChatInput&>(input).setSpelling(
-          input.hasPreedit() ? nullptr : m_spellChecker.check(id, input.value())
+          input.hasPreedit() ? nullptr : m_spellChecker.check(id, input.value(), true)
       );
     if (id == "composer"
         || id == "message-edit"

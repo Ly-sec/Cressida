@@ -2692,6 +2692,7 @@ namespace app {
               float continuationLineCenter = (m_preferences.messageSize + Style::spaceSm) / 2;
               if (continuation) {
                 const bool textOnly = !editing
+                    && !layout.poll
                     && layout.pictures.empty()
                     && std::ranges::all_of(layout.boxes, [](const auto& box) { return box.inlineCode; })
                     && std::ranges::all_of(

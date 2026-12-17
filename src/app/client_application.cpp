@@ -4154,9 +4154,9 @@ namespace app {
       return m_unreadChannels.erase(m_channelId) > 0;
     if (!MessageHistory::less(m_localRead[m_channelId], cursor->latest))
       return false;
-    return acknowledgeChannelRead(m_channelId, cursor->latest, true);
+    return acknowledgeChannelRead(m_channelId, cursor->latest, ReadSource::Automatic);
   }
-  bool ClientApplication::markChannelRead(bool explicitAction) {
+  bool ClientApplication::markChannelRead(ReadSource source) {
     if (m_channelId.empty() || m_messages.empty() || !m_history.atLatest() || (!m_demo && !m_history.initialized()))
       return false;
     const auto publicMessage = std::ranges::find_if(m_messages.rbegin(), m_messages.rend(), [](const auto& message) {
@@ -4165,24 +4165,34 @@ namespace app {
     if (publicMessage == m_messages.rend())
       return false;
     const auto& latest = publicMessage->id;
-    if (!explicitAction && !MessageHistory::less(m_localRead[m_channelId], latest))
+    if (source == ReadSource::Automatic && !MessageHistory::less(m_localRead[m_channelId], latest))
       return false;
-    const bool acknowledged = acknowledgeChannelRead(m_channelId, latest, !explicitAction);
-    if (acknowledged && explicitAction && m_unreadTimeline.unread())
+    const bool acknowledged = acknowledgeChannelRead(m_channelId, latest, source);
+    if (acknowledged && source != ReadSource::Automatic && m_unreadTimeline.unread())
       refresh();
     return acknowledged;
   }
   bool
-  ClientApplication::acknowledgeChannelRead(const std::string& channel, const std::string& message, bool automatic) {
+  ClientApplication::acknowledgeChannelRead(const std::string& channel, const std::string& message, ReadSource source) {
     if (!api::validSnowflake(channel) || !api::validSnowflake(message) || m_deletedChannels.contains(channel))
       return false;
-    if (automatic) {
+    if (source == ReadSource::Automatic) {
       if (!m_readAcknowledgements.queue(channel, message))
         return false;
     } else {
-      if (!m_demo && !m_client.acknowledge(channel, message))
+      const auto now = ReadAcknowledgements::Clock::now();
+      api::Client::ReadCompletion complete;
+      if (source == ReadSource::Banner) {
+        complete = m_readAcknowledgements.beginBannerRead(channel, message, now);
+        if (!complete)
+          return false;
+      }
+      if (m_demo) {
+        if (complete)
+          complete(now);
+      } else if (!m_client.acknowledge(channel, message, std::move(complete)))
         return false;
-      m_readAcknowledgements.acknowledged(channel, message, ReadAcknowledgements::Clock::now());
+      m_readAcknowledgements.acknowledged(channel, message, now);
     }
     auto& local = m_localRead[channel];
     if (MessageHistory::less(local, message))
@@ -6225,7 +6235,7 @@ namespace app {
       }
       break;
     case Action::MarkRead:
-      markChannelRead(true);
+      markChannelRead(ReadSource::Banner);
       break;
     case Action::UserAccountAction:
       if (hit.id.starts_with("voice:"))

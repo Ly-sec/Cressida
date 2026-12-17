@@ -1928,8 +1928,11 @@ namespace app {
     bool readingChannel(const std::string& channel) const;
     bool readingForum(const std::string& channel) const;
     bool markForumRead();
-    bool markChannelRead(bool explicitAction = false);
-    bool acknowledgeChannelRead(const std::string& channel, const std::string& message, bool automatic = false);
+    enum class ReadSource { Automatic, Explicit, Banner };
+    bool markChannelRead(ReadSource source = ReadSource::Automatic);
+    bool acknowledgeChannelRead(
+        const std::string& channel, const std::string& message, ReadSource source = ReadSource::Explicit
+    );
     void dispatchReadAcknowledgements();
     void cancelAutomaticRead(const std::string& channel);
     void resetReadAcknowledgements();

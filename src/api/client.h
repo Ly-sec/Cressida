@@ -33,6 +33,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -231,7 +232,8 @@ namespace api {
     bool guildSettings(GuildSettingsRequest request);
     bool userSettings(UserSettingsRequest request);
     void clearUserSettingsSecrets();
-    bool acknowledge(const std::string& channel, const std::string& message);
+    using ReadCompletion = std::function<void(std::chrono::steady_clock::time_point)>;
+    bool acknowledge(const std::string& channel, const std::string& message, ReadCompletion complete = {});
     bool messages(const std::string& channelId, HistoryQuery query = {});
     bool promotePreload(const std::string& channel, const HistoryQuery& query);
     bool send(
@@ -277,6 +279,10 @@ namespace api {
     int eventFd() const noexcept { return m_wake.fd(); }
 
   private:
+    struct ReadReceipt {
+      ReadCompletion complete;
+      ~ReadReceipt() { complete(std::chrono::steady_clock::now()); }
+    };
     struct Command {
       Operation operation;
       std::uint64_t session;
@@ -309,6 +315,7 @@ namespace api {
       std::uint64_t permissionRevision = 0;
       std::shared_ptr<std::atomic_bool> messageRevoked;
       std::optional<PollDraft> poll;
+      std::shared_ptr<ReadReceipt> readReceipt;
     };
     struct PreloadRead {
       std::uint64_t session;

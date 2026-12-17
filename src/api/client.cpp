@@ -808,6 +808,8 @@ namespace api {
       // A burst of live messages only needs the newest acknowledgement per channel.
       for (auto& pending : m_commands)
         if (pending.operation == command.operation && pending.resource == command.resource) {
+          if (pending.content != command.content || command.readReceipt)
+            pending.readReceipt = std::move(command.readReceipt);
           pending.content = std::move(command.content);
           return true;
         }
@@ -1069,10 +1071,13 @@ namespace api {
       return false;
     return enqueue({Operation::SettingsList, m_session, section, {}});
   }
-  bool Client::acknowledge(const std::string& channel, const std::string& message) {
+  bool Client::acknowledge(const std::string& channel, const std::string& message, ReadCompletion complete) {
     if (!validSnowflake(channel) || !validSnowflake(message))
       return false;
-    return enqueue({Operation::Acknowledge, m_session, channel, message});
+    Command command{Operation::Acknowledge, m_session, channel, message};
+    if (complete)
+      command.readReceipt = std::make_shared<ReadReceipt>(std::move(complete));
+    return enqueue(std::move(command));
   }
   bool Client::profile() { return enqueue({Operation::Profile, m_session, {}, {}}); }
   bool Client::saveProfile(const Account& profile) {

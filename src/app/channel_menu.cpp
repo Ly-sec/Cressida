@@ -323,7 +323,7 @@ namespace app {
           if (const auto at = std::ranges::find(m_channels, target, &api::Channel::id); at != m_channels.end())
             latest = at->lastMessageId;
         if (latest.empty() && target == m_channelId) {
-          markChannelRead(true);
+          markChannelRead(ReadSource::Explicit);
           continue;
         }
         if (latest.empty())

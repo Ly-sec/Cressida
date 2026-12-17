@@ -3,11 +3,15 @@
 #include "api/models.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace app {
   // Only cursors captured while viewing messages belong here. Dispatch must not
@@ -61,6 +65,17 @@ namespace app {
       // Explicit actions remain immediate and also quiet subsequent automatic reads.
       m_after = std::max(m_after.value_or(now), now + interval);
     }
+    std::function<void(TimePoint)>
+    beginBannerRead(const std::string& channel, const std::string& message, TimePoint now) {
+      std::erase_if(m_bannerReads, [&](const auto& item) { return item.second->load() <= now; });
+      const auto target = std::pair{channel, message};
+      if (m_bannerReads.contains(target))
+        return {};
+      auto retryAt = std::make_shared<std::atomic<TimePoint>>(TimePoint::max());
+      m_bannerReads.emplace(target, retryAt);
+      // A queued or in-flight request is pending until its last owner releases it.
+      return [retryAt = std::move(retryAt)](TimePoint completed) { *retryAt = completed + interval; };
+    }
     void cancel(const std::string& channel) {
       m_pending.erase(channel);
       std::erase(m_order, channel);
@@ -73,6 +88,7 @@ namespace app {
       return a.size() != b.size() ? a.size() > b.size() : a > b;
     }
     std::map<std::string, std::string> m_pending;
+    std::map<std::pair<std::string, std::string>, std::shared_ptr<std::atomic<TimePoint>>> m_bannerReads;
     std::deque<std::string> m_order;
     std::optional<TimePoint> m_after;
   };

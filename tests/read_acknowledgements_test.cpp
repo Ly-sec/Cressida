@@ -69,6 +69,24 @@ int main() {
     );
 
     acks.reset();
+    auto complete = acks.beginBannerRead("10", "101", start);
+    require(bool(complete), "The first Mark as Read click sends immediately");
+    for (int i = 1; i <= 120; ++i)
+      require(!acks.beginBannerRead("10", "101", start + 100ms * i), "Repeated clicks wait for the request to finish");
+    require(bool(acks.beginBannerRead("10", "102", start + 12s)), "A newer message can be acknowledged immediately");
+    require(bool(acks.beginBannerRead("20", "101", start + 12s)), "Another channel has an independent click limit");
+    complete(start + 12s);
+    require(
+        !acks.beginBannerRead("10", "101", start + 13999ms), "The banner cooldown starts when the request finishes"
+    );
+    require(bool(acks.beginBannerRead("10", "101", start + 14s)), "Another explicit click can retry after two seconds");
+    require(
+        acks.queue("10", "103") && acks.take(start + 14s).has_value(), "The banner cooldown applies only to clicks"
+    );
+    acks.reset();
+    require(bool(acks.beginBannerRead("10", "102", start + 14s)), "Account reset clears pending banner clicks");
+
+    acks.reset();
     int requests = 0;
     std::string last;
     constexpr int liveMessages = 1000;

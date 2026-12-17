@@ -961,6 +961,14 @@ namespace app {
       } else if (step == 4) {
         if (!first || *first != m_messages.size() - 1 || !banner)
           throw std::runtime_error("A later unread batch must start at its own boundary");
+        const auto now = ReadAcknowledgements::Clock::now();
+        const auto complete = m_readAcknowledgements.beginBannerRead(m_channelId, m_messages.back().id, now);
+        if (!complete)
+          throw std::runtime_error("The new unread batch must accept its first click");
+        clickAction(Action::MarkRead);
+        if (m_unreadTimeline.first(m_messages) != first)
+          throw std::runtime_error("A repeated Mark as Read click must leave the pending read alone");
+        complete(now - ReadAcknowledgements::interval);
         clickAction(Action::MarkRead);
       } else if (step == 5) {
         if (first || banner)

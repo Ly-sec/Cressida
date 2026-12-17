@@ -71,6 +71,11 @@ int main() {
             && !client.acknowledge("123", "../token"),
         "Disconnected settings and acknowledgements never perform requests"
     );
+    bool readFinished = false;
+    require(
+        !client.acknowledge("123", "456", [&](auto) { readFinished = true; }) && readFinished,
+        "An acknowledgement rejected by the local queue releases its banner click"
+    );
     // Empty credentials are rejected locally: no network or account is used.
     const auto obsolete = client.connect("");
     client.disconnect();

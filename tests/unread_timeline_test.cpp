@@ -1,6 +1,7 @@
 #include "app/unread_timeline.h"
 
 #include <iostream>
+#include <nlohmann/json.hpp>
 #include <stdexcept>
 
 int main() {
@@ -82,6 +83,56 @@ int main() {
     require(timeline.mentions("20") == 4, "Manual unread rewind restores authoritative badge counts");
     timeline.reset();
     require(!timeline.unread() && !timeline.first(messages), "Account reset drops all read state");
+
+    using nlohmann::json;
+    api::ReadState readState;
+    const auto channel = json::array({{{"id", "10"}, {"last_message_id", "202"}}});
+    readState.ready(json{{"private_channels", channel}, {"read_state", {{{"id", "10"}, {"last_message_id", "200"}}}}});
+    const std::vector<api::Message> latest{
+        {.id = "201", .channelId = "10"},
+        {.id = "200", .channelId = "10"},
+        {.id = "203", .channelId = "10", .flags = 64}
+    };
+    timeline.open("10");
+    timeline.snapshot(readState.unreadCursors());
+    timeline.acknowledged("10", "201");
+    readState.acknowledge({{"channel_id", "10"}, {"message_id", "201"}, {"mention_count", 0}});
+    timeline.snapshot(readState.unreadCursors());
+    require(
+        timeline.unread() && !timeline.first(latest), "A stale Gateway hint can leave a banner without an unread row"
+    );
+    const auto staleRevision = readState.historyRevision("10");
+    require(!readState.reconcileLatest("10", staleRevision, {}), "An empty page without a known deletion is ambiguous");
+    require(readState.reconcileLatest("10", staleRevision, latest), "Latest history corrects a missing public message");
+    readState.channels(channel);
+    timeline.snapshot(readState.unreadCursors());
+    require(!timeline.unread() && !timeline.first(latest), "Reading the actual last message clears the banner");
+
+    const auto beforeArrival = readState.historyRevision("10");
+    readState.message({{"channel_id", "10"}, {"id", "204"}, {"author", {{"id", "2"}}}}, "1");
+    require(
+        !readState.reconcileLatest("10", beforeArrival, latest), "An in-flight history page cannot hide a new arrival"
+    );
+    timeline.snapshot(readState.unreadCursors());
+    require(timeline.unread(), "The newer arrival remains unread");
+
+    const auto beforeDeletion = readState.historyRevision("10");
+    readState.removed({{"channel_id", "10"}, {"ids", json::array({"204", "201", "200"})}});
+    require(
+        !readState.reconcileLatest("10", beforeDeletion, latest), "A pre-deletion page cannot restore deleted messages"
+    );
+    require(
+        readState.reconcileLatest("10", readState.historyRevision("10"), {}),
+        "An empty page after a known deletion can clear the obsolete unread cursor"
+    );
+    require(readState.unreadCursors().empty(), "Deleting the last public messages clears the read cursor and count");
+
+    readState.channels(channel);
+    const auto beforeReady = readState.historyRevision("10");
+    readState.ready({{"private_channels", channel}});
+    require(
+        !readState.reconcileLatest("10", beforeReady, latest), "A page from before READY cannot change the new snapshot"
+    );
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

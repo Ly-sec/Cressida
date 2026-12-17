@@ -808,6 +808,8 @@ namespace api {
       // A burst of live messages only needs the newest acknowledgement per channel.
       for (auto& pending : m_commands)
         if (pending.operation == command.operation && pending.resource == command.resource) {
+          if (pending.content != command.content || command.readReceipt)
+            pending.readReceipt = std::move(command.readReceipt);
           pending.content = std::move(command.content);
           return true;
         }
@@ -1069,10 +1071,13 @@ namespace api {
       return false;
     return enqueue({Operation::SettingsList, m_session, section, {}});
   }
-  bool Client::acknowledge(const std::string& channel, const std::string& message) {
+  bool Client::acknowledge(const std::string& channel, const std::string& message, ReadCompletion complete) {
     if (!validSnowflake(channel) || !validSnowflake(message))
       return false;
-    return enqueue({Operation::Acknowledge, m_session, channel, message});
+    Command command{Operation::Acknowledge, m_session, channel, message};
+    if (complete)
+      command.readReceipt = std::make_shared<ReadReceipt>(std::move(complete));
+    return enqueue(std::move(command));
   }
   bool Client::profile() { return enqueue({Operation::Profile, m_session, {}, {}}); }
   bool Client::saveProfile(const Account& profile) {
@@ -1312,7 +1317,11 @@ namespace api {
         m_memberList = {};
         m_roleNames.clear();
         m_users.clear();
-        m_readState = {};
+        {
+          std::lock_guard lock(m_readStateMutex);
+          m_readState = {};
+          m_readStateSession = session;
+        }
         m_userDirectory = {};
         m_self.clear();
       }
@@ -1522,17 +1531,7 @@ namespace api {
       // enter before the next dispatch, so suppression is current before a new
       // message is counted even when Discord delays its settings dispatch.
       m_userDirectory.apply(acknowledgedPreferences);
-      for (const auto& [guild, preferences] : acknowledgedPreferences.guildNotifications) {
-        Json settings{{"guild_id", guild}};
-        if (preferences.suppressEveryone)
-          settings["suppress_everyone"] = *preferences.suppressEveryone;
-        if (preferences.suppressRoles)
-          settings["suppress_roles"] = *preferences.suppressRoles;
-        m_readState.context("USER_GUILD_SETTINGS_UPDATE", settings, m_self);
-      }
       auto users = m_userDirectory.consume(type, data);
-      if (type != "READY")
-        m_readState.context(type, data, m_self);
       {
         std::lock_guard lock(m_mutex);
         if (session == m_session) {
@@ -1568,36 +1567,56 @@ namespace api {
         event.users = std::move(users);
         publish(std::move(event));
       }
-      auto publishReads = [&](std::string rewind = {}) {
-        Event state{.operation = Operation::ReadState, .session = session};
-        state.resource = std::move(rewind);
-        state.unread = m_readState.unread();
-        state.unreadCursors = m_readState.unreadCursors();
-        publish(std::move(state));
-      };
-      if (type == "THREAD_CREATE" || type == "THREAD_UPDATE")
-        m_readState.channels(Json::array({data}), data.value("guild_id", ""));
-      if (type == "THREAD_LIST_SYNC" && data.contains("threads"))
-        m_readState.channels(data["threads"], data.value("guild_id", ""));
-      if (type == "CHANNEL_DELETE"
-          || type == "CHANNEL_CREATE"
-          || type == "CHANNEL_UPDATE"
-          || type == "GUILD_CREATE"
-          || type == "GUILD_DELETE"
-          || type == "READY_SUPPLEMENTAL"
-          || type == "THREAD_DELETE"
-          || type == "THREAD_CREATE"
-          || type == "THREAD_UPDATE"
-          || type == "THREAD_LIST_SYNC")
-        publishReads();
-      if (type == "CHANNEL_UNREAD_UPDATE") {
-        if (data.contains("channel_unread_updates"))
-          m_readState.channels(data["channel_unread_updates"], data.value("guild_id", ""));
-        publishReads();
-      } else if (type == "MESSAGE_ACK") {
-        m_readState.acknowledge(data);
-        publishReads(data.value("manual", false) ? data.value("channel_id", "") : "");
-      } else if (type == "PRESENCE_SENT") {
+      {
+        std::lock_guard lock(m_readStateMutex);
+        for (const auto& [guild, preferences] : acknowledgedPreferences.guildNotifications) {
+          Json settings{{"guild_id", guild}};
+          if (preferences.suppressEveryone)
+            settings["suppress_everyone"] = *preferences.suppressEveryone;
+          if (preferences.suppressRoles)
+            settings["suppress_roles"] = *preferences.suppressRoles;
+          m_readState.context("USER_GUILD_SETTINGS_UPDATE", settings, m_self);
+        }
+        if (type != "READY")
+          m_readState.context(type, data, m_self);
+        if (type == "THREAD_CREATE" || type == "THREAD_UPDATE")
+          m_readState.channels(Json::array({data}), data.value("guild_id", ""));
+        if (type == "THREAD_LIST_SYNC" && data.contains("threads"))
+          m_readState.channels(data["threads"], data.value("guild_id", ""));
+        if (type == "CHANNEL_DELETE"
+            || type == "CHANNEL_CREATE"
+            || type == "CHANNEL_UPDATE"
+            || type == "GUILD_CREATE"
+            || type == "GUILD_DELETE"
+            || type == "READY_SUPPLEMENTAL"
+            || type == "THREAD_DELETE"
+            || type == "THREAD_CREATE"
+            || type == "THREAD_UPDATE"
+            || type == "THREAD_LIST_SYNC")
+          publishReadState(session);
+        if (type == "CHANNEL_UNREAD_UPDATE") {
+          if (data.contains("channel_unread_updates"))
+            m_readState.channels(data["channel_unread_updates"], data.value("guild_id", ""));
+          publishReadState(session);
+        } else if (type == "MESSAGE_ACK") {
+          m_readState.acknowledge(data);
+          publishReadState(session, data.value("manual", false) ? data.value("channel_id", "") : "");
+        } else if (type == "READY") {
+          m_readState.ready(data);
+          publishReadState(session, "reset");
+        } else if (type == "MESSAGE_CREATE") {
+          const auto author = data.contains("author") ? data["author"].value("id", std::string{}) : std::string{};
+          m_readState.message(
+              data, m_self, m_userDirectory.relationship(author) == 2,
+              m_userDirectory.muted(data.value("channel_id", ""))
+          );
+          publishReadState(session);
+        } else if (type == "MESSAGE_DELETE" || type == "MESSAGE_DELETE_BULK") {
+          m_readState.removed(data);
+          publishReadState(session);
+        }
+      }
+      if (type == "PRESENCE_SENT") {
         Event event{.operation = Operation::PresenceChanged, .session = session};
         event.presence = Presence{data.value("status", "unknown"), data.value("text", "")};
         publish(std::move(event));
@@ -1607,10 +1626,6 @@ namespace api {
         publish(std::move(event));
       } else if (type == "READY" || type == "RESUMED") {
         if (type == "READY") {
-          if (data.contains("user"))
-            m_self = data["user"].value("id", "");
-          m_readState.ready(data);
-          publishReads("reset");
           if (data.contains("guilds") && data["guilds"].is_array() && data["guilds"].size() <= 10000) {
             Event event{.operation = Operation::Guilds, .session = session};
             event.guilds = parseGuilds(data["guilds"]);
@@ -1816,11 +1831,6 @@ namespace api {
           publish(std::move(event));
         }
       } else if (type == "MESSAGE_CREATE") {
-        const auto author = data.contains("author") ? data["author"].value("id", std::string{}) : std::string{};
-        m_readState.message(
-            data, m_self, m_userDirectory.relationship(author) == 2, m_userDirectory.muted(data.value("channel_id", ""))
-        );
-        publishReads();
         Event event{
             .operation = Operation::MessageCreate, .session = session, .resource = data.value("channel_id", "")
         };
@@ -1836,8 +1846,6 @@ namespace api {
         event.patch = parseMessagePatch(data);
         publish(std::move(event));
       } else if (type == "MESSAGE_DELETE" || type == "MESSAGE_DELETE_BULK") {
-        m_readState.removed(data);
-        publishReads();
         Event event{
             .operation = Operation::MessageDelete, .session = session, .resource = data.value("channel_id", "")
         };
@@ -1849,6 +1857,13 @@ namespace api {
       }
     } catch (...) { /* Ignore malformed optional events without exposing account data. */
     }
+  }
+
+  void Client::publishReadState(std::uint64_t session, std::string rewind) {
+    Event state{.operation = Operation::ReadState, .session = session, .resource = std::move(rewind)};
+    state.unread = m_readState.unread();
+    state.unreadCursors = m_readState.unreadCursors();
+    publish(std::move(state));
   }
 
   void Client::publish(Event event) {
@@ -1942,6 +1957,7 @@ namespace api {
       transfer.restrictions = &m_restRestrictions;
       transfer.label = operationLabel(command.operation);
       network_profile::queued(transfer.label, command.queuedAt);
+      std::uint64_t latestHistoryRevision = 0;
       try {
         std::string path;
         switch (command.operation) {
@@ -2013,6 +2029,11 @@ namespace api {
         }
         if (path.empty())
           throw std::runtime_error("Invalid read route");
+        if (command.history && command.history->direction == HistoryDirection::Latest) {
+          std::lock_guard lock(m_readStateMutex);
+          if (m_readStateSession == command.session)
+            latestHistoryRevision = m_readState.historyRevision(command.resource);
+        }
         const auto response = request(
             command.operation == Operation::GifSearch ? std::string{} : token, path, nullptr, transfer, m_rateLimits
         );
@@ -2248,6 +2269,14 @@ namespace api {
         forgetLogin(command.session);
         m_gateway->reset(command.session);
         wakeRequests();
+      }
+      if (latestHistoryRevision && event.error.empty()) {
+        std::lock_guard lock(m_readStateMutex);
+        if (m_readStateSession == command.session
+            && command.session == m_authenticatedSession
+            && credentialRevision == m_readCredentialRevision
+            && m_readState.reconcileLatest(command.resource, latestHistoryRevision, event.messages))
+          publishReadState(command.session);
       }
       publish(std::move(event));
     }

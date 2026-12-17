@@ -42,8 +42,12 @@ namespace api {
       if (!guild.empty() || entry.guild.empty())
         entry.guild = guild;
       const auto latest = string(channel, "last_message_id");
-      if (validSnowflake(latest) && newer(latest, entry.latest))
+      if (validSnowflake(latest) && newer(latest, entry.latestHint)) {
+        entry.latestHint = latest;
         entry.latest = latest;
+        entry.latestDeleted = false;
+        entry.historyRevision = ++m_historyRevision;
+      }
     }
   }
 
@@ -176,11 +180,17 @@ namespace api {
       entry.guild = string(value, "guild_id");
     // Gateway dispatches are ordered. Replayed/duplicate or already-read messages
     // must not increase a count imported at READY or restored after RESUME.
-    const bool fresh = newer(latest, entry.processed) && newer(latest, entry.acknowledged);
-    if (newer(latest, entry.processed))
+    const bool firstDispatch = newer(latest, entry.processed);
+    const bool fresh = firstDispatch && newer(latest, entry.acknowledged);
+    if (firstDispatch)
       entry.processed = latest;
-    if (newer(latest, entry.latest))
+    if (firstDispatch && newer(latest, entry.latest)) {
       entry.latest = latest;
+      entry.latestDeleted = false;
+      entry.historyRevision = ++m_historyRevision;
+    }
+    if (newer(latest, entry.latestHint))
+      entry.latestHint = latest;
     const auto author = value.contains("author") ? string(value["author"], "id") : "";
     if (!self.empty() && author == self) {
       if (fresh && integer(value, "type").value_or(0) != 46) {
@@ -220,12 +230,17 @@ namespace api {
 
   void ReadState::removed(const nlohmann::json& value) {
     const auto channel = string(value, "channel_id");
+    const auto entry = m_channels.find(channel);
+    if (entry == m_channels.end())
+      return;
+    entry->second.historyRevision = ++m_historyRevision;
     auto remove = [&](const std::string& id) {
+      if (!id.empty() && id == entry->second.latest)
+        entry->second.latestDeleted = true;
       const auto at = m_mentions.find(id);
       if (at == m_mentions.end() || at->second != channel)
         return;
-      if (auto entry = m_channels.find(channel); entry != m_channels.end())
-        entry->second.mentions = std::max(0, entry->second.mentions - 1);
+      entry->second.mentions = std::max(0, entry->second.mentions - 1);
       m_mentions.erase(at);
     };
     remove(string(value, "id"));
@@ -233,6 +248,40 @@ namespace api {
       for (const auto& id : value["ids"])
         if (id.is_string())
           remove(id.get_ref<const std::string&>());
+  }
+
+  std::uint64_t ReadState::historyRevision(const std::string& channel) const {
+    const auto entry = m_channels.find(channel);
+    return entry == m_channels.end() ? 0 : entry->second.historyRevision;
+  }
+
+  bool
+  ReadState::reconcileLatest(const std::string& channel, std::uint64_t revision, std::span<const Message> messages) {
+    const auto at = m_channels.find(channel);
+    if (!revision || at == m_channels.end() || revision != at->second.historyRevision)
+      return false;
+    auto& entry = at->second;
+    std::string latest;
+    for (const auto& message : messages)
+      if (message.channelId == channel
+          && !message.deleted
+          && !(message.flags & 64)
+          && validSnowflake(message.id)
+          && (!entry.latestDeleted || message.id != entry.latest)
+          && newer(message.id, latest))
+        latest = message.id;
+    // Metadata can keep pointing at a deleted message. An empty page alone
+    // can also mean that history is inaccessible, so require a known deletion.
+    if (!newer(entry.latest, latest) || (latest.empty() && (!messages.empty() || !entry.latestDeleted)))
+      return false;
+    entry.latest = latest;
+    entry.latestDeleted = false;
+    entry.historyRevision = ++m_historyRevision;
+    if (!newer(latest, entry.acknowledged)) {
+      entry.mentions = 0;
+      std::erase_if(m_mentions, [&](const auto& item) { return item.second == channel; });
+    }
+    return true;
   }
 
   void ReadState::acknowledge(const nlohmann::json& value) {

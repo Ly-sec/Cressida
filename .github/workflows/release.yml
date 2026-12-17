@@ -38,6 +38,8 @@ jobs:
     needs: [checks, packages]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      aur_enabled: ${{ secrets.AUR_SSH_PRIVATE_KEY != '' }}
     permissions:
       contents: write
     steps:
@@ -62,3 +64,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_REF: ${{ github.ref }}
         run: python3 .github/workflows/scripts/publish_release.py "$RELEASE_REF"
+
+  aur:
+    needs: publish
+    if: github.repository == 'Ly-sec/Cressida' && !contains(github.ref_name, '-') && needs.publish.outputs.aur_enabled == 'true'
+    uses: ./.github/workflows/aur.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+      publish: true
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}

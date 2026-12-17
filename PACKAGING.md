@@ -329,8 +329,40 @@ directory and must not be installed over those custom files.
 ## Releases
 
 Prefer tagged release archives for stable packages. The release workflow checks
-that the tag matches both package version declarations and creates a draft
-release containing `cressida-VERSION.tar.xz` and `SHA256SUMS` after CI passes.
-The archive includes the Nix files and lock as well as the plain Meson build,
-assets and license notices. No AUR upload or distribution-repository publishing
-is configured by this project.
+the tag against `VERSION`, stages the source archive, native packages and
+`SHA256SUMS` in a draft, then verifies the uploaded files before publishing.
+The source archive includes the Nix files and lock, Meson build, assets and
+license notices.
+
+### Maintaining the stable AUR package
+
+[Update stable AUR package](.github/workflows/aur.yml) builds the latest public
+stable release on x86_64 Arch Linux. The workflow renders
+[`packaging/aur/PKGBUILD.in`](packaging/aur/PKGBUILD.in) with the version and
+verified archive SHA-256, builds the pinned `rlottie` AUR dependency, runs
+`makepkg` and tests the installation. Its `cressida-aur` artifact contains
+only `PKGBUILD` and `.SRCINFO`.
+
+1. Run **Update stable AUR package** from `main` with publishing unchecked.
+   Review the two files in the artifact. The dry run needs no AUR credentials.
+2. Make the first submission of `cressida` to the AUR from your maintainer
+   account using the [AUR submission guidelines](https://wiki.archlinux.org/title/AUR_submission_guidelines).
+   The workflow expects an existing `master` branch with both files.
+3. Create a dedicated Ed25519 key pair for automation. Add the public key to
+   your personal AUR profile. Store the passphrase-free private key in the
+   `Ly-sec/Cressida` repository's Actions secret `AUR_SSH_PRIVATE_KEY`.
+   Treat it as access to your AUR account. Keep your interactive key separate.
+
+That single secret enables automatic updates after stable release publication.
+The SSH key selects the AUR account. Automated commits use the GitHub Actions
+bot identity. Remove the secret to disable automatic updates.
+
+The publishing job rechecks the latest release and skips equal or newer AUR
+versions. A changed checksum for an existing version stops the update.
+After a failure, rerun **Update stable AUR package** on `main` with publishing
+checked. The GitHub release stays public. To change dependencies or build
+flags, edit the template before the next release. For a packaging fix to the
+current version, also update the AUR package manually and increase `pkgrel`.
+
+The separate `cressida-git` package follows `main`. Maintain its build recipe
+and dependencies separately. New upstream commits need no AUR push.

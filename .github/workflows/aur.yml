@@ -1,0 +1,101 @@
+name: Update stable AUR package
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+      publish:
+        type: boolean
+        required: true
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Push the tested stable package to the AUR
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cressida-aur-stable
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'Ly-sec/Cressida' &&
+      (github.ref == 'refs/heads/main' ||
+       (github.ref_type == 'tag' && github.ref_name == inputs.release_tag))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the latest stable source and render its PKGBUILD
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api repos/Ly-sec/Cressida/releases/latest |
+            python3 .github/workflows/scripts/release_aur.py prepare aur --tag "$RELEASE_TAG")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Build, test and install on Arch Linux
+        if: steps.prepare.outputs.tag != ''
+        run: |
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE/.github/workflows/scripts/build-aur.sh:/build-aur.sh:ro" \
+            --volume "$GITHUB_WORKSPACE/aur:/output" \
+            archlinux:base-devel bash /build-aur.sh /output
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.prepare.outputs.tag != ''
+        with:
+          name: cressida-aur
+          path: |
+            aur/PKGBUILD
+            aur/.SRCINFO
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: inputs.publish && needs.build.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cressida-aur
+          path: aur
+      - name: Confirm the tested release is still current
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api repos/Ly-sec/Cressida/releases/latest |
+            python3 .github/workflows/scripts/release_aur.py prepare aur --verify --tag "$RELEASE_TAG")
+          if [[ -n "$tag" ]]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Push only a newer version to the personal AUR repository
+        if: steps.verify.outputs.current == 'true'
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: bash .github/workflows/scripts/publish-aur.sh

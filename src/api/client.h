@@ -324,6 +324,7 @@ namespace api {
     bool completeConnect(Event event, BootstrapSource source);
     void queueBootstrap(std::uint64_t session, bool guilds, bool settings);
     void publish(Event event);
+    void publishReadState(std::uint64_t session, std::string rewind = {});
     void saveLogin(std::uint64_t session, const std::string& token);
     void forgetLogin(std::uint64_t session);
     void gatewayEvent(std::uint64_t session, const std::string& type, const nlohmann::json& data);
@@ -379,11 +380,14 @@ namespace api {
     bool m_guildNotificationFlagsReady = false;
     std::map<std::string, std::uint64_t> m_guildPreferenceRevisions;
     std::map<std::string, GuildNotification> m_guildPreferenceAcks;
+    // Serializes Gateway updates and reconciliation from latest-message pages.
+    std::mutex m_readStateMutex;
+    std::uint64_t m_readStateSession = 0;
+    api::ReadState m_readState;
     // These caches belong exclusively to the Gateway worker.
     std::uint64_t m_memberSession = 0;
     MemberListStream m_memberStream;
     MemberList m_memberList;
-    api::ReadState m_readState;
     UserDirectory m_userDirectory;
     std::string m_self;
     std::map<std::string, std::string> m_roleNames;

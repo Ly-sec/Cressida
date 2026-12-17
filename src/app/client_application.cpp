@@ -4167,7 +4167,10 @@ namespace app {
     const auto& latest = publicMessage->id;
     if (!explicitAction && !MessageHistory::less(m_localRead[m_channelId], latest))
       return false;
-    return acknowledgeChannelRead(m_channelId, latest, !explicitAction);
+    const bool acknowledged = acknowledgeChannelRead(m_channelId, latest, !explicitAction);
+    if (acknowledged && explicitAction && m_unreadTimeline.unread())
+      refresh();
+    return acknowledged;
   }
   bool
   ClientApplication::acknowledgeChannelRead(const std::string& channel, const std::string& message, bool automatic) {
@@ -4744,8 +4747,12 @@ namespace app {
         retained.insert(message.id);
       std::erase_if(m_messageLayouts, [&](const auto& item) { return !retained.contains(item.first); });
     }
-    if (m_live && m_history.atLatest() && m_historyEpoch != m_chatCacheEpoch)
-      refresh();
+    if (m_history.atLatest()) {
+      const auto cursor = m_unreadTimeline.cursor(m_channelId);
+      const auto tail = cursor ? m_liveChanges.find(cursor->latest) : m_liveChanges.end();
+      if ((m_live && m_historyEpoch != m_chatCacheEpoch) || (tail != m_liveChanges.end() && !tail->second))
+        refresh();
+    }
   }
 
   void ClientApplication::send() {
@@ -5610,7 +5617,10 @@ namespace app {
       } else if (event.operation == api::Operation::MessageUpdate) {
         updateMessage(event.resource, event.messageId, event.patch);
       } else if (event.operation == api::Operation::MessageDelete) {
+        const auto cursor = event.resource == m_channelId ? m_unreadTimeline.cursor(m_channelId) : std::nullopt;
         deleteMessages(event.resource, event.removed);
+        if (cursor && std::ranges::find(event.removed, cursor->latest) != event.removed.end())
+          refresh();
       } else if (event.operation == api::Operation::Send) {
         if (event.unauthorized)
           m_status = event.error;

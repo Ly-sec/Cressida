@@ -23,7 +23,6 @@
 #include "core/files/resource_paths.h"
 #include "core/input/key_modifiers.h"
 #include "core/input/key_symbols.h"
-#include "core/log.h"
 #include "core/text_clipboard.h"
 #include "core/timer_manager.h"
 #include "render/core/texture_manager.h"
@@ -1295,16 +1294,10 @@ namespace app {
       };
       if (animation.streamedAnimation) {
         const bool scrolling = use == ImageUse::Timeline && m_scrolling.active(m_messageScroll);
-        if (playing && !scrolling) {
+        const bool requested = playing && !scrolling;
+        if (requested)
           cached.playingDraw = m_animationDraw;
-          if (!cached.streamPlayback) {
-            cached.streamPlayback = std::make_unique<media::AnimationPlayback>(animation.streamedAnimation);
-            cached.streamFrameDue = now;
-            Logger("images").debug(
-                "started animation stream width={} height={} encoded_bytes={}", animation.width, animation.height,
-                animation.streamedAnimation->size()
-            );
-          }
+        if (requested && cached.ensureStreamPlayback(now)) {
           if (now >= cached.streamFrameDue) {
             if (const auto frame = cached.streamPlayback->take()) {
               if (upload(frame->rgba))
@@ -1313,20 +1306,16 @@ namespace app {
                   std::max(now + std::chrono::milliseconds(1), cached.streamFrameDue + frame->duration);
             }
           }
-          if (cached.streamPlayback->running()) {
-            const auto delay = std::chrono::ceil<std::chrono::milliseconds>(cached.streamFrameDue - now);
-            m_animationDelay = std::min(m_animationDelay, std::max(delay, std::chrono::milliseconds(10)));
-          }
-        } else if (playing && scrolling) {
-          m_animationDelay = std::min(m_animationDelay, std::chrono::milliseconds(16));
-          if (cached.animationFrame != 0 && upload(animation.pixels(0, m_animationPixels)))
+          // Check again on the next draw even if the decoder stopped during take().
+          const auto delay = std::chrono::ceil<std::chrono::milliseconds>(cached.streamFrameDue - now);
+          m_animationDelay = std::min(m_animationDelay, std::max(delay, std::chrono::milliseconds(10)));
+        } else {
+          if (playing && scrolling)
+            m_animationDelay = std::min(m_animationDelay, std::chrono::milliseconds(16));
+          if ((requested || cached.playingDraw != m_animationDraw)
+              && cached.animationFrame != 0
+              && upload(animation.pixels(0, m_animationPixels)))
             cached.animationFrame = 0;
-        } else if (
-            cached.playingDraw != m_animationDraw
-            && cached.animationFrame != 0
-            && upload(animation.pixels(0, m_animationPixels))
-        ) {
-          cached.animationFrame = 0;
         }
       } else {
         if (playing) {
@@ -3995,8 +3984,8 @@ namespace app {
       m_window.invalidate();
     }
     for (auto& [_, image] : m_images)
-      if (image.streamPlayback && image.playingDraw != m_animationDraw)
-        image.streamPlayback.reset();
+      if ((image.streamPlayback || image.streamFailed) && image.playingDraw != m_animationDraw)
+        image.resetStreamPlayback();
     if (m_animationDelay != std::chrono::milliseconds::max())
       m_animationTimer.start(m_animationDelay, [this] { m_window.invalidate(); });
     else
@@ -4981,7 +4970,7 @@ namespace app {
         auto next = !pixels.empty() ? textures.loadFromRgba(pixels.data(), animation->width, animation->height, mipmap)
                                     : textures.loadFromEncodedBytes(asset.bytes.data(), asset.bytes.size(), mipmap);
         if (replaceCachedImageTexture(cached, textures, next)) {
-          cached.streamPlayback.reset();
+          cached.resetStreamPlayback();
           cached.animation = std::move(animation);
           cached.animationFrame = 0;
           cached.animationStart = {};

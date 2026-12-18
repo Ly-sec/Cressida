@@ -5,6 +5,7 @@
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 namespace {
@@ -311,6 +312,21 @@ namespace {
     }
   }
 
+  void testFailedStream() {
+    app::CachedImage image;
+    auto animation = std::make_shared<media::Animation>();
+    animation->streamedAnimation = std::make_shared<const std::vector<std::uint8_t>>(16, 0);
+    image.animation = animation;
+    const auto now = std::chrono::steady_clock::now();
+    const auto deadline = now + std::chrono::seconds(2);
+    while (image.ensureStreamPlayback(now) && std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    require(image.streamFailed && !image.streamPlayback, "Release a failed decoder and keep the poster");
+    require(!image.ensureStreamPlayback(deadline) && image.streamFrameDue == now, "Do not retry on each redraw");
+    image.resetStreamPlayback();
+    require(!image.streamFailed && !image.streamPlayback, "Allow a new attempt when playback resumes");
+  }
+
   void testTextureReplacement() {
     FakeTextureManager textures;
     app::CachedImage cached;
@@ -351,6 +367,7 @@ int main() {
     testWorkingSet();
     testLocalPreviews();
     testMissingContext();
+    testFailedStream();
     testTextureReplacement();
     testImageOwners();
   } catch (const std::exception& error) {

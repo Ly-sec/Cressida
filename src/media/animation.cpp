@@ -54,13 +54,13 @@ namespace media {
       std::size_t frames = 0;
       while (offset < bytes.size() && !stop.stop_requested()) {
         const auto block = bytes[offset++];
-        if (block == 0x3b)
+        if (block == 0x3b) // Trailer
           return largeAnimation(width, height, frames);
-        if (block == 0x2c) {
+        if (block == 0x2c) { // Image separator
           if (bytes.size() - offset < 10 || ++frames > maxFrames)
             return false;
           offset += 10 + paletteBytes(bytes[offset + 8]);
-        } else if (block == 0x21) {
+        } else if (block == 0x21) { // Extension introducer
           ++offset;
         } else {
           return false;

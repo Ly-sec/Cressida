@@ -47,6 +47,10 @@ namespace app {
     std::uint64_t visibleDraw = 0;
     bool reloadable = true;
     ImageUses uses = 0;
+    bool streamFailed = false;
+
+    bool ensureStreamPlayback(std::chrono::steady_clock::time_point now);
+    void resetStreamPlayback();
   };
 
   using ImageCache = std::map<std::string, CachedImage>;

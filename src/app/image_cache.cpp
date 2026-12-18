@@ -5,10 +5,44 @@
 
 #include <algorithm>
 #include <chrono>
+#include <new>
+#include <system_error>
 #include <tuple>
 #include <utility>
 
 namespace app {
+  bool CachedImage::ensureStreamPlayback(std::chrono::steady_clock::time_point now) {
+    if (streamFailed || !animation || !animation->streamedAnimation)
+      return false;
+    if (!streamPlayback) {
+      try {
+        streamPlayback = std::make_unique<media::AnimationPlayback>(animation->streamedAnimation);
+      } catch (const std::system_error&) {
+        streamFailed = true;
+        return false;
+      } catch (const std::bad_alloc&) {
+        streamFailed = true;
+        return false;
+      }
+      streamFrameDue = now;
+      Logger("images").debug(
+          "started animation stream width={} height={} encoded_bytes={}", animation->width, animation->height,
+          animation->streamedAnimation->size()
+      );
+    }
+    if (streamPlayback->running())
+      return true;
+    // A healthy stream loops indefinitely. Retry only after playback leaves the current view.
+    streamPlayback.reset();
+    streamFailed = true;
+    return false;
+  }
+
+  void CachedImage::resetStreamPlayback() {
+    streamPlayback.reset();
+    streamFailed = false;
+  }
+
   ImageCacheUsage imageCacheUsage(const ImageCache& cache) {
     ImageCacheUsage usage;
     usage.entries = cache.size();

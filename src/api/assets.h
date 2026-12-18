@@ -26,7 +26,7 @@ namespace api {
     Assets();
     explicit Assets(Loader loader);
     ~Assets();
-    bool request(const std::string& path, bool videoPoster = false);
+    bool request(const std::string& path, bool videoPoster = false, bool timelineAnimation = false);
     void cancel(const std::string& path);
     std::vector<Asset> drain();
     int eventFd() const noexcept { return m_wake.fd(); }
@@ -40,6 +40,7 @@ namespace api {
       std::string path;
       bool videoPoster = false;
       std::shared_ptr<std::stop_source> cancellation;
+      bool timelineAnimation = false;
     };
     std::deque<Request> m_queue;
     std::map<std::string, std::shared_ptr<std::stop_source>> m_pending;

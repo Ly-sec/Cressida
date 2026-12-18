@@ -26,7 +26,8 @@ namespace app {
     Nameplate = 1 << 2,
     ProfileEffect = 1 << 3,
     ProfileFrame = 1 << 4,
-    ProfileBanner = 1 << 5
+    ProfileBanner = 1 << 5,
+    Timeline = 1 << 6
   };
   using ImageUses = std::uint8_t;
 
@@ -38,6 +39,8 @@ namespace app {
     std::uint64_t touched = 0;
     std::chrono::steady_clock::time_point retry{};
     std::shared_ptr<const media::Animation> animation;
+    std::unique_ptr<media::AnimationPlayback> streamPlayback;
+    std::chrono::steady_clock::time_point streamFrameDue{};
     std::chrono::steady_clock::time_point animationStart{};
     std::size_t animationFrame = 0;
     std::uint64_t visibleFrame = 0, playingDraw = 0;

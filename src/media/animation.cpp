@@ -27,11 +27,16 @@ namespace media {
     constexpr int posterEdge = 1920;
     constexpr int compressionLevel = 1;
 
-    bool largeAnimation(unsigned width, unsigned height, std::int64_t frames) {
+    bool streamableDimensions(unsigned width, unsigned height) {
       return width
           && height
-          && width <= 1024
-          && height <= 1024
+          && width <= posterEdge
+          && height <= posterEdge
+          && std::int64_t(width) * height <= 1024 * 1024;
+    }
+
+    bool largeAnimation(unsigned width, unsigned height, std::int64_t frames) {
+      return streamableDimensions(width, height)
           && frames >= 2
           && frames <= maxFrames
           && frames * width * height * 4 >= 64 * 1024 * 1024;
@@ -43,7 +48,7 @@ namespace media {
           || (std::memcmp(bytes.data(), "GIF87a", 6) != 0 && std::memcmp(bytes.data(), "GIF89a", 6) != 0))
         return false;
       const unsigned width = bytes[6] | (bytes[7] << 8), height = bytes[8] | (bytes[9] << 8);
-      if (!width || !height || width > 1024 || height > 1024)
+      if (!streamableDimensions(width, height))
         return false;
 
       // Count image descriptors without decompressing the GIF's LZW data.

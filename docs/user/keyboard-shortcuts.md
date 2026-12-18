@@ -16,6 +16,16 @@ priority over the chat behind it.
 
 Change these and other application shortcuts under **Keybinds**.
 
+## Chat
+
+| Shortcut    | Action                                                                   |
+| ----------- | ------------------------------------------------------------------------ |
+| Page Up     | Page the message list toward older messages by one viewport.             |
+| Page Down   | Page the message list toward newer messages by one viewport.             |
+
+When the composer holds more text than it can show, Page Up and Page Down page
+the draft instead. An open overlay takes priority over the chat.
+
 ## Composer
 
 When no control has focus in a chat, pressing a key focuses the composer. Your

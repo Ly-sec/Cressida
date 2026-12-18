@@ -90,6 +90,9 @@ public:
   // Scroll by pixels or visual lines without moving the caret.
   bool scrollText(float delta, bool byLine = false, bool animate = false);
   bool tickTextScroll(ScrollAnimation::Clock::time_point now = ScrollAnimation::Clock::now());
+  [[nodiscard]] bool textOverflows() const noexcept {
+    return m_multiline && contentTextHeight() > textViewportHeight();
+  }
 
   // Set once at application startup; all Input instances use this for Ctrl+C/X/V.
   static void setTextClipboard(TextClipboard* clipboard) noexcept;

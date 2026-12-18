@@ -5930,6 +5930,31 @@ namespace app {
       m_window.invalidate();
       return;
     }
+    if (m_connected
+        && (key.symbol == XKB_KEY_Page_Down || key.symbol == XKB_KEY_Page_Up)
+        && !key.control
+        && !key.alt
+        && !key.super
+        && !settingsVisible()
+        && m_dialogKind.empty()
+        && !m_emojiMenu
+        && !m_gifMenu
+        && !m_presenceMenu
+        && m_channelPanel.empty()
+        && !forumView()
+        && !(m_dmMode && !m_dmPage.empty())) {
+      const auto* area = m_controlInput.focusedArea();
+      const auto* input = area ? dynamic_cast<const Input*>(area->textInputClient()) : nullptr;
+      if (!input || !input->textOverflows()) {
+        const float page = m_messageViewportBottom - m_messageViewportTop;
+        m_scrolling.scroll(
+            m_messageScroll, (key.symbol == XKB_KEY_Page_Down ? -1.0F : 1.0F) * page,
+            m_preferences.reducedMotion || !m_animateWheel
+        );
+        m_window.invalidate();
+        return;
+      }
+    }
     if (!m_controlInput.focusedArea()
         && !key.control
         && !key.alt

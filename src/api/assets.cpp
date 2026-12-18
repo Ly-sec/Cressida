@@ -79,8 +79,10 @@ namespace api {
     int progress(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) noexcept {
       return static_cast<Download*>(context)->stop.stop_requested();
     }
-    Asset
-    load(CURL* curl, const std::string& path, bool videoPoster, std::stop_token stop, AssetDiagnostics& diagnostics) {
+    Asset load(
+        CURL* curl, const std::string& path, bool videoPoster, bool timelineAnimation, std::stop_token stop,
+        AssetDiagnostics& diagnostics
+    ) {
       Download data{{}, stop};
       if (!curl && !stop.stop_requested())
         diagnostics.failure(AssetFailure::Initialize);
@@ -121,13 +123,14 @@ namespace api {
         if (status != CURLE_OK || code != 200)
           std::vector<unsigned char>{}.swap(data.bytes);
       }
-      auto animation =
-          videoPoster ? media::decodeVideoPoster(data.bytes, stop) : media::decodeAnimation(data.bytes, stop);
+      auto animation = timelineAnimation && !videoPoster ? media::prepareLargeAnimation(data.bytes, stop) : nullptr;
+      if (!animation)
+        animation = videoPoster ? media::decodeVideoPoster(data.bytes, stop) : media::decodeAnimation(data.bytes, stop);
       if (!stop.stop_requested() && !data.bytes.empty()) {
         if (animation)
           logger.debug(
-              "asset decoded width={} height={} frames={} decoded_bytes={}", animation->width, animation->height,
-              animation->frames.size(), animation->byteSize()
+              "asset decoded width={} height={} frames={} decoded_bytes={} streamed_animation={}", animation->width,
+              animation->height, animation->frames.size(), animation->byteSize(), bool(animation->streamedAnimation)
           );
         else {
           const bool gif = data.bytes.size() >= 6
@@ -161,7 +164,7 @@ namespace api {
     m_capacity.notify_all();
     m_workers.clear();
   }
-  bool Assets::request(const std::string& path, bool videoPoster) {
+  bool Assets::request(const std::string& path, bool videoPoster, bool timelineAnimation) {
     if (mediaUrl(path).empty())
       return false;
     std::lock_guard lock(m_mutex);
@@ -179,7 +182,7 @@ namespace api {
     };
     m_queue.insert(
         std::ranges::find_if(m_queue, [&](const auto& pending) { return priority(pending.path) < priority(path); }),
-        {path, videoPoster, std::move(cancellation)}
+        {path, videoPoster, std::move(cancellation), timelineAnimation}
     );
     m_ready.notify_one();
     return true;
@@ -230,8 +233,9 @@ namespace api {
       const auto requestStop = request.cancellation->get_token();
       if (requestStop.stop_requested())
         continue;
-      auto result = m_loader ? m_loader(request.path, request.videoPoster, requestStop)
-                             : load(curl.get(), request.path, request.videoPoster, requestStop, diagnostics);
+      auto result = m_loader
+          ? m_loader(request.path, request.videoPoster, requestStop)
+          : load(curl.get(), request.path, request.videoPoster, request.timelineAnimation, requestStop, diagnostics);
       if (requestStop.stop_requested())
         continue;
       result.path = request.path;

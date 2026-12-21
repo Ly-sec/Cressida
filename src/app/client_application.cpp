@@ -2288,7 +2288,7 @@ namespace app {
                                       i + 1 == timeline.size())
                   + (message.reply ? layout::Reply::step : 0)
                   + messageFooterHeight(messageButtons(nullptr, message, 0, 0, textWidth),
-                                        reactionStrip(nullptr, message, 0, 0, textWidth),
+                                        reactionStrip(nullptr, message, 0, 0, textWidth, true),
                                         threadStrip(nullptr, message, 0, 0, textWidth));
           if (!blockedMessage(message)) {
             auto selected = messageSelectionHeader(message, continuations[i]) + cached.layout.plainText;
@@ -2899,7 +2899,8 @@ namespace app {
               const float componentHeight =
                   messageButtons(messageContent, message, 50, bodyY + bodyHeight + Style::spaceCompact, textWidth);
               const float reactionHeight = reactionStrip(
-                  messageContent, message, 50, bodyY + bodyHeight + Style::spaceCompact + componentHeight, textWidth
+                  messageContent, message, 50, bodyY + bodyHeight + Style::spaceCompact + componentHeight, textWidth,
+                  true
               );
               threadStrip(
                   messageContent, message, 50,

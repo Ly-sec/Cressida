@@ -283,9 +283,16 @@ namespace app {
           throw std::runtime_error("Reaction spacing must cover visible consecutive messages from the same author");
         if (m_preferences.showReactions) {
           float chipBottom = 0;
-          for (const auto& hit : m_hits)
-            if (hit.action == Action::ToggleReaction && hit.id.starts_with(message.id + "\n"))
+          bool addChip = false;
+          for (const auto& hit : m_hits) {
+            if ((hit.action == Action::ToggleReaction && hit.id.starts_with(message.id + "\n"))
+                || (hit.action == Action::AddReaction && hit.id == message.id)) {
               chipBottom = std::max(chipBottom, hit.y + hit.height);
+              addChip |= hit.action == Action::AddReaction;
+            }
+          }
+          if (!addChip)
+            throw std::runtime_error("Reaction rows expose the inline add-reaction chip");
           if (chipBottom == 0 || std::abs(following->y - chipBottom - Style::spaceSm) > .5F)
             throw std::runtime_error("Reaction chips must leave eight pixels before the next message's text");
         } else {

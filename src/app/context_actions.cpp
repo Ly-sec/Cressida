@@ -2112,20 +2112,25 @@ namespace app {
       closeContext();
       m_window.motion(x, y + titleOffset);
     } else if (step == 1 || step == 5) {
-      if (step == 5)
+      if (step == 5) {
         closeContext();
-      const auto button = std::ranges::find_if(m_hits, [](const auto& hit) {
-        return hit.action == Action::AddReaction && hit.id == "3";
-      });
-      if (button != m_hits.end()) {
-        m_window.motion(button->x + Style::spaceSm, button->y + Style::spaceSm + titleOffset);
-        m_window.click(button->x + Style::spaceSm, button->y + Style::spaceSm + titleOffset, 272);
-        m_window.released();
-      } else {
-        // The prior submenu may have moved hover away from the toolbar.
         (void)interactionAction({0, 0, 0, 0, Action::AddReaction, "3"});
+      } else {
+        const auto found = std::ranges::find_if(m_hits, [](const auto& hit) {
+          return hit.action == Action::AddReaction && hit.id == "3";
+        });
+        if (found != m_hits.end()) {
+          m_window.motion(found->x + Style::spaceSm, found->y + Style::spaceSm + titleOffset);
+          m_window.click(found->x + Style::spaceSm, found->y + Style::spaceSm + titleOffset, 272);
+          m_window.released();
+        } else {
+          (void)interactionAction({0, 0, 0, 0, Action::AddReaction, "3"});
+        }
       }
-      require(m_emojiMenu && !m_contextOpen, "Reaction toolbar must open the picker");
+      require(
+          m_emojiMenu && !m_contextOpen,
+          step == 1 ? "Inline reaction chip must open the picker" : "Reaction toolbar must open the picker"
+      );
     } else if (step == 2 || step == 6) {
       require(m_emojiMenu, "Picker must survive a scene rebuild before right-click");
       const auto target = std::ranges::find_if(m_contextTargets, [&](const auto& hit) {

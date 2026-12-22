@@ -206,6 +206,10 @@ Use **Tab** and **Shift+Tab** to move through visible controls, **Page Up** and
 **Page Down** to scroll the people list, and **Escape** to close the window.
 Clicking a reaction badge still adds or removes your own reaction.
 
+When a message already has reactions, an add-reaction button sits after the last
+reaction badge. Click it to open the emoji picker for that message. It stays
+hidden on deleted messages and when you do not have the Add Reactions permission.
+
 ## Forward a message
 
 Right-click a message and choose **Forward**. Search by conversation, channel or

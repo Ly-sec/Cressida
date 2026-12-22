@@ -7,6 +7,7 @@
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <thread>
 
 namespace {
   void require(bool value, const char* text) {
@@ -189,7 +190,8 @@ int main(int argc, char** argv) {
       }
     }
     const auto capped = media::decodeAnimation(read(std::filesystem::path(argv[1]) / "long.gif"));
-    const auto retained = media::decodeAnimation(read(std::filesystem::path(argv[1]) / "large.gif"));
+    const auto gifBytes = read(std::filesystem::path(argv[1]) / "large.gif");
+    const auto retained = media::decodeAnimation(gifBytes);
     require(
         retained
             && retained->frames.size() == 300
@@ -197,6 +199,40 @@ int main(int argc, char** argv) {
             && retained->height == 256
             && retained->byteSize() <= media::animationStorageLimit,
         "Losslessly compress long GIFs to retain their complete native loop inside the memory budget"
+    );
+    const auto checkStreaming = [](const auto& bytes, const media::Animation& reference) {
+      const auto poster = media::prepareLargeAnimation(bytes);
+      require(
+          poster
+              && poster->streamedAnimation
+              && poster->frames.size() == 1
+              && poster->width == reference.width
+              && poster->height == reference.height,
+          "A large chat animation uses a native-size poster and keeps the encoded source"
+      );
+      media::AnimationPlayback playback(poster->streamedAnimation);
+      std::vector<std::uint8_t> expectedPixels;
+      for (std::size_t frame = 0; frame <= reference.frames.size(); ++frame) {
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        auto next = playback.take();
+        while (!next && playback.running() && std::chrono::steady_clock::now() < limit) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+          next = playback.take();
+        }
+        const auto index = frame % reference.frames.size();
+        require(
+            next
+                && next->duration == reference.frames[index].duration
+                && std::ranges::equal(next->rgba, reference.pixels(index, expectedPixels)),
+            "Streaming preserves every native frame and delay, including across the loop boundary"
+        );
+      }
+    };
+    checkStreaming(gifBytes, *retained);
+    checkStreaming(read(std::filesystem::path(argv[1]) / "budget.mp4"), *budget);
+    require(
+        !media::prepareLargeAnimation(read(std::filesystem::path(argv[1]) / "clip.gif")),
+        "Small GIFs retain the usual cached decoder"
     );
     require(
         capped && capped->frames.size() == 1, "An over-limit animation uses its still frame instead of a partial loop"

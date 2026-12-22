@@ -1225,7 +1225,7 @@ namespace app {
       if (!m_demo
           && !m_pendingImages.contains(path)
           && std::chrono::steady_clock::now() >= cached.retry
-          && m_assets.request(path, videoPoster))
+          && m_assets.request(path, videoPoster, use == ImageUse::Timeline))
         m_pendingImages[path] = cached.uses;
       if (!stillIcon.empty())
         return picture(
@@ -1254,7 +1254,9 @@ namespace app {
       }
       return false;
     }
-    if (!videoPoster && cached.animation && cached.animation->frames.size() > 1) {
+    if (!videoPoster
+        && cached.animation
+        && (cached.animation->streamedAnimation || cached.animation->frames.size() > 1)) {
       const auto now = std::chrono::steady_clock::now();
       if (cached.visibleFrame + 1 < m_animationDraw || cached.animationStart == std::chrono::steady_clock::time_point{})
         cached.animationStart = now;
@@ -1270,8 +1272,10 @@ namespace app {
           : emojiAnimation                    ? m_preferences.animateEmoji
           : avatarAnimation                   ? m_preferences.animateAvatars
                                               : m_preferences.autoplayGifs;
-      const bool messageMedia =
-          !avatarAnimation && !cosmeticAnimation && use == ImageUse::Content && !path.contains("/banners/");
+      const bool messageMedia = !avatarAnimation
+          && !cosmeticAnimation
+          && (use == ImageUse::Content || use == ImageUse::Timeline)
+          && !path.contains("/banners/");
       const bool motionAllowed = !m_preferences.reducedMotion
           || (emojiAnimation ? m_preferences.emojiWithReducedMotion
                              : messageMedia && m_preferences.gifsWithReducedMotion);
@@ -1280,31 +1284,58 @@ namespace app {
           && motionAllowed
           && (autoplay || (!emojiAnimation && !avatarAnimation && !cosmeticAnimation && hovered(gx, gy, width, height)))
           && (m_viewImage.empty() || path == m_viewImage);
-      if (playing) {
-        if (cached.playingDraw + 1 < m_animationDraw)
-          cached.animationStart = now;
-        cached.playingDraw = m_animationDraw;
-      }
-      const auto elapsed =
-          animationTime.value_or(std::chrono::duration_cast<std::chrono::milliseconds>(now - cached.animationStart));
       const auto& animation = *cached.animation;
-      const auto frame = playing || cached.playingDraw == m_animationDraw ? animation.frameAt(elapsed) : 0;
-      if (frame != cached.animationFrame) {
-        const auto pixels = animation.pixels(frame, m_animationPixels);
-        if (!pixels.empty()) {
-          m_window.context().textureManager().updateSubImage(
-              cached.texture, pixels.data(), 0, 0, animation.width, animation.height, TextureDataFormat::Rgba
-          );
-          cached.animationFrame = frame;
-        }
-      }
-      if (playing) {
-        auto offset = elapsed % animation.duration;
-        for (std::size_t i = 0; i < frame; ++i)
-          offset -= animation.frames[i].duration;
-        m_animationDelay = std::min(
-            m_animationDelay, std::max(std::chrono::milliseconds(10), animation.frames[frame].duration - offset)
+      const auto upload = [&](std::span<const std::uint8_t> pixels) {
+        if (pixels.empty())
+          return false;
+        return m_window.context().textureManager().updateSubImage(
+            cached.texture, pixels.data(), 0, 0, animation.width, animation.height, TextureDataFormat::Rgba
         );
+      };
+      if (animation.streamedAnimation) {
+        const bool scrolling = use == ImageUse::Timeline && m_scrolling.active(m_messageScroll);
+        const bool requested = playing && !scrolling;
+        if (requested)
+          cached.playingDraw = m_animationDraw;
+        if (requested && cached.ensureStreamPlayback(now)) {
+          if (now >= cached.streamFrameDue) {
+            if (const auto frame = cached.streamPlayback->take()) {
+              if (upload(frame->rgba))
+                cached.animationFrame = 1; // A streamed frame is displayed in place of the poster.
+              cached.streamFrameDue =
+                  std::max(now + std::chrono::milliseconds(1), cached.streamFrameDue + frame->duration);
+            }
+          }
+          // Check again on the next draw even if the decoder stopped during take().
+          const auto delay = std::chrono::ceil<std::chrono::milliseconds>(cached.streamFrameDue - now);
+          m_animationDelay = std::min(m_animationDelay, std::max(delay, std::chrono::milliseconds(10)));
+        } else {
+          if (playing && scrolling)
+            m_animationDelay = std::min(m_animationDelay, std::chrono::milliseconds(16));
+          if ((requested || cached.playingDraw != m_animationDraw)
+              && cached.animationFrame != 0
+              && upload(animation.pixels(0, m_animationPixels)))
+            cached.animationFrame = 0;
+        }
+      } else {
+        if (playing) {
+          if (cached.playingDraw + 1 < m_animationDraw)
+            cached.animationStart = now;
+          cached.playingDraw = m_animationDraw;
+        }
+        const auto elapsed =
+            animationTime.value_or(std::chrono::duration_cast<std::chrono::milliseconds>(now - cached.animationStart));
+        const auto frame = playing || cached.playingDraw == m_animationDraw ? animation.frameAt(elapsed) : 0;
+        if (frame != cached.animationFrame && upload(animation.pixels(frame, m_animationPixels)))
+          cached.animationFrame = frame;
+        if (playing) {
+          auto offset = elapsed % animation.duration;
+          for (std::size_t i = 0; i < frame; ++i)
+            offset -= animation.frames[i].duration;
+          m_animationDelay = std::min(
+              m_animationDelay, std::max(std::chrono::milliseconds(10), animation.frames[frame].duration - offset)
+          );
+        }
       }
     }
     auto node = std::make_unique<ImageNode>();
@@ -3186,7 +3217,7 @@ namespace app {
                     );
                   picture(
                       *messageContent, 50 + pic.x, bodyY + pic.y, pic.width, pic.height, pic.media.url, Style::radiusMd,
-                      true
+                      true, false, ImageFitMode::Cover, {}, pic.video ? ImageUse::Content : ImageUse::Timeline
                   );
                   const float px = left + 74 + pic.x, py = top + bodyY + pic.y;
                   if (pic.video) {
@@ -3210,7 +3241,8 @@ namespace app {
                         || pic.media.url.contains(".gif")
                         || (cachedImage != m_images.end()
                             && cachedImage->second.animation
-                            && cachedImage->second.animation->frames.size() > 1);
+                            && (cachedImage->second.animation->streamedAnimation
+                                || cachedImage->second.animation->frames.size() > 1));
                     if (animated
                         && hovered(px, py, pic.width, pic.height)
                         && py >= top
@@ -3952,6 +3984,9 @@ namespace app {
       });
       m_window.invalidate();
     }
+    for (auto& [_, image] : m_images)
+      if ((image.streamPlayback || image.streamFailed) && image.playingDraw != m_animationDraw)
+        image.resetStreamPlayback();
     if (m_animationDelay != std::chrono::milliseconds::max())
       m_animationTimer.start(m_animationDelay, [this] { m_window.invalidate(); });
     else
@@ -4936,6 +4971,7 @@ namespace app {
         auto next = !pixels.empty() ? textures.loadFromRgba(pixels.data(), animation->width, animation->height, mipmap)
                                     : textures.loadFromEncodedBytes(asset.bytes.data(), asset.bytes.size(), mipmap);
         if (replaceCachedImageTexture(cached, textures, next)) {
+          cached.resetStreamPlayback();
           cached.animation = std::move(animation);
           cached.animationFrame = 0;
           cached.animationStart = {};

@@ -5,9 +5,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <functional>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
+#include <thread>
 #include <webp/demux.h>
 #include <zstd.h>
 extern "C" {
@@ -21,6 +26,59 @@ namespace media {
     constexpr int maxFrames = 1200;
     constexpr int posterEdge = 1920;
     constexpr int compressionLevel = 1;
+
+    bool streamableDimensions(unsigned width, unsigned height) {
+      return width
+          && height
+          && width <= posterEdge
+          && height <= posterEdge
+          && std::int64_t(width) * height <= 1024 * 1024;
+    }
+
+    bool largeAnimation(unsigned width, unsigned height, std::int64_t frames) {
+      return streamableDimensions(width, height)
+          && frames >= 2
+          && frames <= maxFrames
+          && frames * width * height * 4 >= 64 * 1024 * 1024;
+    }
+
+    bool largeGif(std::span<const std::uint8_t> bytes, std::stop_token stop) {
+      if (bytes.size() < 13
+          || bytes.size() > 8 * 1024 * 1024
+          || (std::memcmp(bytes.data(), "GIF87a", 6) != 0 && std::memcmp(bytes.data(), "GIF89a", 6) != 0))
+        return false;
+      const unsigned width = bytes[6] | (bytes[7] << 8), height = bytes[8] | (bytes[9] << 8);
+      if (!streamableDimensions(width, height))
+        return false;
+
+      // Count image descriptors without decompressing the GIF's LZW data.
+      const auto paletteBytes = [](std::uint8_t flags) -> std::size_t {
+        return flags & 0x80 ? 3U << ((flags & 7) + 1) : 0;
+      };
+      std::size_t offset = 13 + paletteBytes(bytes[10]);
+      std::size_t frames = 0;
+      while (offset < bytes.size() && !stop.stop_requested()) {
+        const auto block = bytes[offset++];
+        if (block == 0x3b) // Trailer
+          return largeAnimation(width, height, frames);
+        if (block == 0x2c) { // Image separator
+          if (bytes.size() - offset < 10 || ++frames > maxFrames)
+            return false;
+          offset += 10 + paletteBytes(bytes[offset + 8]);
+        } else if (block == 0x21) { // Extension introducer
+          ++offset;
+        } else {
+          return false;
+        }
+        while (offset < bytes.size()) {
+          const auto size = bytes[offset++];
+          if (!size)
+            break;
+          offset += size;
+        }
+      }
+      return false;
+    }
     bool dimensions(int w, int h) { return w > 0 && h > 0 && w <= 4096 && h <= 4096 && std::int64_t(w) * h <= 8388608; }
     // swscale's vectorized paths need aligned strides and plane padding. Public
     // animation frames stay tightly packed; only these reusable working buffers
@@ -157,7 +215,7 @@ namespace media {
   }
   std::size_t Frame::byteSize() const { return rgba.size() + packed.size(); }
   std::size_t Animation::byteSize() const {
-    std::size_t size = 0;
+    std::size_t size = streamedAnimation ? streamedAnimation->size() : 0;
     for (const auto& frame : frames)
       size += frame.byteSize();
     return size;
@@ -188,8 +246,11 @@ namespace media {
     }
     return 0;
   }
-  static std::shared_ptr<const Animation>
-  decode(std::span<const std::uint8_t> bytes, std::stop_token stop, bool poster) {
+  using FrameSink = std::function<bool(Frame&&)>;
+  static std::shared_ptr<Animation> decode(
+      std::span<const std::uint8_t> bytes, std::stop_token stop, bool poster, const FrameSink& sink = {},
+      bool requireLargeMp4 = false
+  ) {
     try {
       if (bytes.size() < 12 || bytes.size() > 20 * 1024 * 1024 || stop.stop_requested())
         return {};
@@ -197,6 +258,8 @@ namespace media {
       const bool gif = std::memcmp(bytes.data(), "GIF87a", 6) == 0 || std::memcmp(bytes.data(), "GIF89a", 6) == 0;
       const bool mp4 = std::memcmp(bytes.data() + 4, "ftyp", 4) == 0;
       const bool webm = bytes[0] == 0x1a && bytes[1] == 0x45 && bytes[2] == 0xdf && bytes[3] == 0xa3;
+      if ((sink && !gif && !mp4) || (requireLargeMp4 && !mp4))
+        return {};
       bool apng = false;
       if (std::memcmp(bytes.data(), "\x89PNG\r\n\x1a\n", 8) == 0) {
         for (std::size_t offset = 8; offset + 12 <= bytes.size();) {
@@ -338,6 +401,8 @@ namespace media {
       const auto* stream = decoder.format->streams[index];
       if (!dimensions(stream->codecpar->width, stream->codecpar->height))
         return {};
+      if (requireLargeMp4 && !largeAnimation(stream->codecpar->width, stream->codecpar->height, stream->nb_frames))
+        return {};
       decoder.codec = avcodec_alloc_context3(codec);
       if (!decoder.codec || avcodec_parameters_to_context(decoder.codec, stream->codecpar) < 0)
         return {};
@@ -356,6 +421,15 @@ namespace media {
       RgbaBuffer dest;
       bool truncated = false, flushing = false;
       std::int64_t previousPts = AV_NOPTS_VALUE;
+      std::optional<Frame> pendingFrame;
+      std::size_t frameCount = 0;
+      const auto deliver = [&](Frame&& frame) {
+        const auto before = std::chrono::steady_clock::now();
+        const bool accepted = sink(std::move(frame));
+        // Time spent waiting for playback does not consume the decoder's deadline.
+        input.deadline += std::chrono::steady_clock::now() - before;
+        return accepted;
+      };
       int packets = 0;
       while (!input.cancelled()) {
         const int received = avcodec_receive_frame(decoder.codec, decoder.frame);
@@ -380,15 +454,18 @@ namespace media {
         }
         if (received < 0 || !dimensions(decoder.frame->width, decoder.frame->height))
           return {};
-        if (result->frames.size() >= maxFrames) {
+        if (++frameCount > maxFrames) {
           truncated = true;
           break;
         }
         const auto pts = decoder.frame->best_effort_timestamp;
-        if (!result->frames.empty() && previousPts != AV_NOPTS_VALUE && pts != AV_NOPTS_VALUE && pts > previousPts)
-          result->frames.back().duration = std::chrono::milliseconds(
+        auto* previous = pendingFrame ? &*pendingFrame : result->frames.empty() ? nullptr : &result->frames.back();
+        if (previous && previousPts != AV_NOPTS_VALUE && pts != AV_NOPTS_VALUE && pts > previousPts)
+          previous->duration = std::chrono::milliseconds(
               std::clamp<std::int64_t>(av_rescale_q(pts - previousPts, stream->time_base, {1, 1000}), 20, 10000)
           );
+        if (pendingFrame && !deliver(std::move(*pendingFrame)))
+          return {};
         const auto fallback = av_rescale_q(decoder.frame->duration, stream->time_base, {1, 1000});
         Frame frame{{}, std::chrono::milliseconds(fallback > 0 ? std::clamp<std::int64_t>(fallback, 20, 10000) : 100)};
         decoder.scale = sws_getCachedContext(
@@ -400,7 +477,9 @@ namespace media {
           return {};
         dest.resize(result->width, result->height);
         dest.convert(decoder.scale, decoder.frame, frame.rgba);
-        if (!retainFrame(*result, std::move(frame), resident, packed)) {
+        if (sink)
+          pendingFrame = std::move(frame);
+        else if (!retainFrame(*result, std::move(frame), resident, packed)) {
           truncated = true;
           break;
         }
@@ -411,6 +490,8 @@ namespace media {
       }
       if (stop.stop_requested())
         return {};
+      if (sink)
+        return !truncated && !input.cancelled() && pendingFrame && deliver(std::move(*pendingFrame)) ? result : nullptr;
       finish(*result, truncated || input.cancelled());
       return result->frames.empty() ? nullptr : result;
     } catch (...) {
@@ -424,6 +505,61 @@ namespace media {
       return decodeLottie(bytes, stop);
     return decode(bytes, stop, false);
   }
+  std::shared_ptr<const Animation> prepareLargeAnimation(std::span<const std::uint8_t> bytes, std::stop_token stop) {
+    if (bytes.size() < 12 || bytes.size() > 8 * 1024 * 1024 || stop.stop_requested())
+      return {};
+    const bool mp4 = std::memcmp(bytes.data() + 4, "ftyp", 4) == 0;
+    if (!mp4 && !largeGif(bytes, stop))
+      return {};
+    auto poster = decode(bytes, stop, true, {}, mp4);
+    if (!poster)
+      return {};
+    poster->streamedAnimation = std::make_shared<const std::vector<std::uint8_t>>(bytes.begin(), bytes.end());
+    return poster;
+  }
+
+  struct AnimationPlayback::State {
+    mutable std::mutex mutex;
+    std::condition_variable_any room;
+    std::deque<Frame> frames;
+    bool finished = false;
+    std::jthread worker;
+
+    explicit State(std::shared_ptr<const std::vector<std::uint8_t>> source)
+        : worker([this, source = std::move(source)](std::stop_token stop) {
+            const FrameSink enqueue = [&](Frame&& frame) {
+              std::unique_lock lock(mutex);
+              if (!room.wait(lock, stop, [&] { return frames.size() < 3; }) || stop.stop_requested())
+                return false;
+              frames.push_back(std::move(frame));
+              return true;
+            };
+            while (!stop.stop_requested() && decode(*source, stop, false, enqueue)) {
+            }
+            std::lock_guard lock(mutex);
+            finished = true;
+          }) {}
+  };
+
+  AnimationPlayback::AnimationPlayback(std::shared_ptr<const std::vector<std::uint8_t>> source)
+      : m_state(std::make_unique<State>(std::move(source))) {}
+  AnimationPlayback::~AnimationPlayback() = default;
+
+  std::optional<Frame> AnimationPlayback::take() {
+    std::lock_guard lock(m_state->mutex);
+    if (m_state->frames.empty())
+      return {};
+    auto frame = std::move(m_state->frames.front());
+    m_state->frames.pop_front();
+    m_state->room.notify_one();
+    return frame;
+  }
+
+  bool AnimationPlayback::running() const {
+    std::lock_guard lock(m_state->mutex);
+    return !m_state->finished || !m_state->frames.empty();
+  }
+
   std::shared_ptr<const Animation> decodeVideoPoster(std::span<const std::uint8_t> bytes, std::stop_token stop) {
     return decode(bytes, stop, true);
   }

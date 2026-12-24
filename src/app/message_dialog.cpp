@@ -133,10 +133,12 @@ namespace app {
     if (!m_messageEdit)
       return 0;
     const TextPresentation presentation(m_messageEdit->text, composerReplacements(m_messageEdit->text));
+    const float inset = Style::spaceMd + Style::inputTextInnerInset;
+    const float gutter = m_messageEdit->request ? 0.0F : Input::textScrollbarGutter;
     const auto measured = m_window.target().renderer().measureText(
         presentation.text().empty() ? " " : composerPreviewMarkup(m_messageEdit->text, presentation),
-        m_preferences.messageSize, FontWeight::Normal, std::max(1.0F, width - 24), 0, TextAlign::Start, {},
-        TextEllipsize::End, true
+        m_preferences.messageSize, FontWeight::Normal, std::max(1.0F, width - 2 * inset - gutter), 0, TextAlign::Start,
+        {}, TextEllipsize::End, true
     );
     const float field = std::clamp(measured.bottom - measured.top + Style::spaceXl, 44.0F, 180.0F);
     return field + 30 + (m_messageEdit->error.empty() ? 0 : 34);
@@ -148,10 +150,11 @@ namespace app {
       return;
     const float fieldHeight = messageEditHeight(width) - 30 - (m_messageEdit->error.empty() ? 0 : 34);
     auto& input = inputControl(parent, x, y, width, fieldHeight, "message-edit", m_messageEdit->text, "Message", true);
-    input.setFontSize(m_preferences.messageSize);
+    if (input.fontSize() != m_preferences.messageSize)
+      input.setFontSize(m_preferences.messageSize);
     input.setMultilineCenterWhenFits(true);
     input.setFrameRadius(6);
-    input.setHorizontalPadding(12);
+    input.setHorizontalPadding(Style::spaceMd);
     input.setClearButtonEnabled(false);
     const float footerY = y + fieldHeight + Style::spaceXs;
     if (width > 320)

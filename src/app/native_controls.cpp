@@ -630,10 +630,10 @@ namespace app {
       field->setFontSize(Style::fontSizeBody);
       field->setMultiline(multiline);
       field->setMultilineCenterWhenFits(id == "composer");
-      if (id == "composer") {
+      if (id == "composer")
         field->setHorizontalPadding(Style::spaceXs);
+      if (id == "composer" || id == "message-edit")
         field->enableTextScrollbar();
-      }
       field->setPasswordMode(password);
       field->setSubmitOnEnter(id == "composer");
       field->setOnFocusGain([this, id] {

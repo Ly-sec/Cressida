@@ -49,6 +49,7 @@ public:
   const std::string& displayValue() const noexcept { return m_presentation.text(); }
   void setPlaceholder(std::string_view placeholder);
   void setFontSize(float size);
+  float fontSize() const noexcept { return m_fontSize; }
   void setControlHeight(float height);
   void setHorizontalPadding(float padding);
   void setClearButtonEnabled(bool enabled);

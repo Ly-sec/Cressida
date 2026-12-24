@@ -153,7 +153,8 @@ namespace app {
     if (input.fontSize() != m_preferences.messageSize)
       input.setFontSize(m_preferences.messageSize);
     input.setMultilineCenterWhenFits(true);
-    input.setFrameRadius(6);
+    // Input scales its radius by control height. Keep corners independent of the line count.
+    input.setFrameRadius(Style::controlRadius * Style::controlHeight / fieldHeight);
     input.setHorizontalPadding(Style::spaceMd);
     input.setClearButtonEnabled(false);
     const float footerY = y + fieldHeight + Style::spaceXs;

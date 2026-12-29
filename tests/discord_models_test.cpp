@@ -383,6 +383,47 @@ int main() {
             && rich.front().embeds.front().fields.front().name == "field",
         "Decode attachments, signed CDN URLs, and rich embed fields"
     );
+    const std::string originalWebp = "https://cdn.discordapp.com/attachments/1/2/clip.webp";
+    const std::string proxyWebp = "https://media.discordapp.net/attachments/1/2/clip.webp?ex=a&is=b&hm=c";
+    const json linkedWebp{{"url", originalWebp}, {"proxy_url", proxyWebp}};
+    const auto linked = api::parseMessagePatch(
+        {{"embeds",
+          json::array({{{"type", "image"}, {"url", originalWebp}, {"thumbnail", linkedWebp}, {"image", linkedWebp}}})}}
+    );
+    const auto& embed = linked.embeds->at(0);
+    require(
+        embed.url == originalWebp
+            && embed.thumbnail.url == proxyWebp + "&animated=true"
+            && embed.image.url == proxyWebp + "&animated=true",
+        "Animate signed WebP link previews without rewriting the browser link"
+    );
+    json webp{
+        {"filename", "clip.webp"},
+        {"content_type", "image/webp"},
+        {"url", originalWebp},
+        {"proxy_url", proxyWebp},
+        {"width", 320},
+        {"height", 240}
+    };
+    const auto previewUrl = [&] {
+      return api::parseMessagePatch({{"attachments", json::array({webp})}}).attachments->at(0).image.url;
+    };
+    require(previewUrl() == proxyWebp + "&animated=true", "An unsigned CDN URL cannot replace the signed WebP proxy");
+    webp["url"] = originalWebp + "?ex=d&is=e&hm=f";
+    require(previewUrl() == proxyWebp + "&animated=true", "Keep the proxy signature independent of the original");
+    webp.erase("proxy_url");
+    require(previewUrl() == originalWebp + "?ex=d&is=e&hm=f", "Preserve the CDN fallback without a proxy");
+    webp.erase("content_type");
+    webp["proxy_url"] = "https://media.discordapp.net/attachments/1/2/clip.webp";
+    require(previewUrl() == webp["proxy_url"].get<std::string>() + "?animated=true", "Recognize WebP by filename");
+    webp["proxy_url"] = proxyWebp + "&animated=true";
+    require(previewUrl() == proxyWebp + "&animated=true", "Do not duplicate animation parameters");
+    webp["proxy_url"] = proxyWebp + "#preview";
+    require(previewUrl() == proxyWebp + "&animated=true#preview", "Keep animation options before the fragment");
+    webp["content_type"] = "image/png";
+    webp["url"] = originalWebp;
+    webp["proxy_url"] = proxyWebp;
+    require(previewUrl() == proxyWebp, "Other image types keep the supplied proxy URL");
     const std::string icon = "https://media.discordapp.net/external/hash/https/example.com/avatar.png";
     auto metadata = api::parseMessagePatch(
         json{

@@ -529,13 +529,26 @@ namespace api {
       auto url = mediaUrl(text(value, "proxy_icon_url"));
       return url.empty() ? mediaUrl(text(value, "icon_url")) : url;
     }
-    Media parseMedia(const nlohmann::json& value) {
+    Media parseMedia(const nlohmann::json& value, std::string_view type = {}, std::string_view filename = {}) {
       Media media;
       if (!value.is_object())
         return media;
       media.url = mediaUrl(text(value, "proxy_url"));
       if (media.url.empty())
         media.url = mediaUrl(text(value, "url"));
+      // Discord proxies WebP as a still by default. Link previews often omit the MIME type.
+      if (media.url.starts_with("https://media.discordapp.net/attachments/")) {
+        const auto url = std::string_view(media.url).substr(0, media.url.find('#'));
+        const auto path = url.substr(0, url.find('?'));
+        const bool webp =
+            type == "image/webp" || (type.empty() && (path.ends_with(".webp") || filename.ends_with(".webp")));
+        const std::string_view option = url.contains('?') ? "&animated=true" : "?animated=true";
+        if (webp
+            && !url.contains("?animated=")
+            && !url.contains("&animated=")
+            && media.url.size() + option.size() <= maximumMediaUrlBytes)
+          media.url.insert(url.size(), option);
+      }
       if (value.contains("width") && value["width"].is_number_integer())
         media.width = std::clamp(value["width"].get<int>(), 0, 100000);
       if (value.contains("height") && value["height"].is_number_integer())
@@ -735,7 +748,7 @@ namespace api {
         Attachment attachment{
             text(item, "id"), text(item, "filename", "Attachment"), text(item, "url"), text(item, "content_type")
         };
-        attachment.image = parseMedia(item);
+        attachment.image = parseMedia(item, attachment.contentType, attachment.filename);
         if (attachment.contentType.starts_with("audio/"))
           attachment.voice = parseVoiceMessageMetadata(item);
         if (!attachment.contentType.starts_with("image/") && attachment.image.width == 0)

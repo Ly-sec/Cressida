@@ -396,10 +396,20 @@ namespace media::playback {
     if (!frame)
       throw std::bad_alloc();
     const auto decodePacket = [&](Track& track, AVPacket* packet) {
-      check(avcodec_send_packet(track.codec, packet), "decode-submit");
+      const auto skipUnsupportedAudio = [&](int error) {
+        if (error != AVERROR_PATCHWELCOME || !packet || m->audioOnly || &track != &m->audio)
+          return false;
+        // Some xHE-AAC packets are unsupported. Restart the filter at the next frame's timestamp.
+        tempo.format = AV_SAMPLE_FMT_NONE;
+        return true;
+      };
+      const int submitted = avcodec_send_packet(track.codec, packet);
+      if (skipUnsupportedAudio(submitted))
+        return true;
+      check(submitted, "decode-submit");
       for (;;) {
         const auto result = avcodec_receive_frame(track.codec, frame.get());
-        if (result == AVERROR(EAGAIN) || result == AVERROR_EOF)
+        if (result == AVERROR(EAGAIN) || result == AVERROR_EOF || skipUnsupportedAudio(result))
           return true;
         check(result, "decode-receive");
         const auto start = m->time(track, *frame);

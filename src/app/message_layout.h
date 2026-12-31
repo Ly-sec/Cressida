@@ -68,6 +68,7 @@ namespace app {
     std::string videoSource;
     std::optional<api::Sticker> sticker;
     bool spoiler = false;
+    std::string chatPreview;
   };
   struct MessageLayout {
     struct InviteValue {

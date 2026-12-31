@@ -2024,6 +2024,7 @@ namespace app {
     struct ViewerImage {
       std::string path, url;
       float width = 0, height = 0;
+      std::string chatPreview;
     };
     std::vector<ViewerImage> m_viewerImages;
     std::string m_viewImage;

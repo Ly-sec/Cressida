@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <md4c.h>
 #include <pango/pango.h>
+#include <ranges>
 #include <set>
 #include <utility>
 
@@ -1208,6 +1209,76 @@ namespace app {
     }
   } // namespace
   namespace {
+    void prepareChatPreview(MessagePicture& picture) {
+      const auto& media = picture.media;
+      constexpr std::string_view attachmentProxy = "https://media.discordapp.net/attachments/";
+      constexpr std::string_view attachmentCdn = "https://cdn.discordapp.com/attachments/";
+      if (picture.animated || picture.video || !picture.videoSource.empty() || picture.sticker)
+        return;
+      if (!media.url.starts_with(attachmentProxy) && !media.url.starts_with(attachmentCdn))
+        return;
+
+      const auto url = std::string_view(media.url).substr(0, media.url.find('#'));
+      const auto attachment =
+          url.substr(url.starts_with(attachmentProxy) ? attachmentProxy.size() : attachmentCdn.size());
+      const auto path = attachment.substr(0, attachment.find('?'));
+      const auto dot = path.rfind('.');
+      if (dot == path.npos)
+        return;
+      const std::string extension(path.substr(dot));
+      if (g_ascii_strcasecmp(extension.c_str(), ".png") != 0
+          && g_ascii_strcasecmp(extension.c_str(), ".jpg") != 0
+          && g_ascii_strcasecmp(extension.c_str(), ".jpeg") != 0)
+        return;
+      const auto query = attachment.substr(path.size());
+      if (query.contains("animated=") || query.contains("width=") || query.contains("height="))
+        return;
+
+      // Keep Discord's refreshed signature when a pasted preview supplies the missing dimensions.
+      const auto link = std::string_view(picture.link).substr(0, picture.link.find('#'));
+      const auto options = link.find('?');
+      if (link.starts_with(attachmentProxy)
+          && options != link.npos
+          && link.substr(0, options).substr(attachmentProxy.size()) == path
+          && (link.contains("width=") || link.contains("height="))) {
+        if (!query.contains("hm=") && link.contains("hm=")) {
+          if (auto sized = api::mediaUrl(link); !sized.empty())
+            picture.media.url = std::move(sized);
+          return;
+        }
+        std::string preview(attachmentProxy);
+        preview += attachment;
+        char separator = query.empty() ? '?' : '&';
+        for (const auto field : link.substr(options + 1) | std::views::split('&')) {
+          const std::string_view option(field);
+          if (option.starts_with("width=")
+              || option.starts_with("height=")
+              || (option.starts_with("format=") && !query.contains("format="))
+              || (option.starts_with("quality=") && !query.contains("quality="))) {
+            preview += separator;
+            preview += option;
+            separator = '&';
+          }
+        }
+        if (auto sized = api::mediaUrl(preview); !sized.empty())
+          picture.media.url = std::move(sized);
+        return;
+      }
+
+      constexpr int maximumEdge = 1024;
+      const int edge = std::max(media.width, media.height);
+      if (edge <= maximumEdge || media.width <= 0 || media.height <= 0)
+        return;
+      const auto scaled = [edge](int dimension) {
+        return std::to_string(std::max(1, (dimension * maximumEdge + edge / 2) / edge));
+      };
+      std::string preview(attachmentProxy);
+      preview += attachment;
+      preview += url.contains('?') ? "&width=" : "?width=";
+      preview += scaled(media.width) + "&height=" + scaled(media.height);
+      picture.chatPreview = api::mediaUrl(preview);
+    }
+
     MessageLayout parseMessage(
         std::string_view content, float width, const MessageMeasure& measure, float fontSize,
         const std::map<std::string, std::string>& mentions, const MessageOptions& options, float emojiSize,
@@ -2024,6 +2095,9 @@ namespace app {
       result.boxes[box].height = y - start;
       result.embeds.push_back({0, start, cardWidth, y - start});
     }
+    // Cache the request URL with the layout and keep the source intact for image actions.
+    for (auto& picture : result.pictures)
+      prepareChatPreview(picture);
     if (!message.stickers.empty()) {
       if (y > 0)
         y += 4;

@@ -454,8 +454,16 @@ namespace app {
       image->setFitMode(ImageFitMode::Contain);
       image->setRadius(Style::scaledRadius(Style::surfaceRadius));
       imageLayer->addChild(std::move(image));
-    } else
-      picture(*imageLayer, x, y, iw, ih, m_viewImage, Style::surfaceRadius, true, false, ImageFitMode::Contain);
+    } else {
+      const bool hasPreview = metadata != m_viewerImages.end() && !metadata->chatPreview.empty();
+      if (!picture(
+              *imageLayer, x, y, iw, ih, m_viewImage, Style::surfaceRadius, !hasPreview, false, ImageFitMode::Contain
+          )
+          && hasPreview)
+        picture(
+            *imageLayer, x, y, iw, ih, metadata->chatPreview, Style::surfaceRadius, true, false, ImageFitMode::Contain
+        );
+    }
     root.addChild(std::move(imageLayer));
     const float hitX = std::max(left, left + x), hitY = std::max(top, top + y);
     const float hitRight = std::min(left + availableW, left + x + iw),

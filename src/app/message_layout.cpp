@@ -11,6 +11,7 @@
 #include "ui/style.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <md4c.h>
@@ -1209,6 +1210,47 @@ namespace app {
     }
   } // namespace
   namespace {
+    void refreshAttachmentLink(std::string& link, std::string_view original, std::string_view current) {
+      if (original == current || current.empty())
+        return;
+      const auto signature = [](std::string_view query) {
+        struct Signature {
+          std::uint64_t expiry = 0;
+          std::string_view ex, is, hm;
+        } result;
+        for (const auto part : query.substr(1) | std::views::split('&')) {
+          const std::string_view option(part);
+          if (option.starts_with("ex="))
+            result.ex = option.substr(3);
+          else if (option.starts_with("is="))
+            result.is = option.substr(3);
+          else if (option.starts_with("hm="))
+            result.hm = option.substr(3);
+        }
+        if (!result.ex.empty() && !result.is.empty() && !result.hm.empty()) {
+          const auto end = result.ex.data() + result.ex.size();
+          const auto parsed = std::from_chars(result.ex.data(), end, result.expiry, 16);
+          if (parsed.ec != std::errc{} || parsed.ptr != end)
+            result.expiry = 0;
+        }
+        return result;
+      };
+      const auto old = signature(original), fresh = signature(current);
+      if (!old.expiry || fresh.expiry <= old.expiry)
+        return;
+      std::string refreshed;
+      for (const auto part : original.substr(1) | std::views::split('&')) {
+        const std::string_view option(part);
+        refreshed += refreshed.empty() ? '?' : '&';
+        if (option.starts_with("ex=") || option.starts_with("is=") || option.starts_with("hm=")) {
+          refreshed += option.substr(0, 3);
+          refreshed += option.starts_with("ex=") ? fresh.ex : option.starts_with("is=") ? fresh.is : fresh.hm;
+        } else
+          refreshed += option;
+      }
+      link.replace(link.find('?'), original.size(), refreshed);
+    }
+
     void prepareImagePreviews(MessagePicture& picture) {
       const auto& media = picture.media;
       constexpr std::string_view attachmentProxy = "https://media.discordapp.net/attachments/";
@@ -1237,13 +1279,15 @@ namespace app {
       // Keep Discord's refreshed signature when a pasted preview supplies the missing dimensions.
       const auto link = std::string_view(picture.link).substr(0, picture.link.find('#'));
       const auto options = link.find('?');
+      const bool sameAttachment = options != link.npos
+          && (link.starts_with(attachmentProxy) || link.starts_with(attachmentCdn))
+          && link.substr(0, options)
+                  .substr(link.starts_with(attachmentProxy) ? attachmentProxy.size() : attachmentCdn.size())
+              == path;
       if (query.contains("width=") || query.contains("height="))
         picture.chatPreview = url;
       else if (
-          link.starts_with(attachmentProxy)
-          && options != link.npos
-          && link.substr(0, options).substr(attachmentProxy.size()) == path
-          && (link.contains("width=") || link.contains("height="))
+          sameAttachment && link.starts_with(attachmentProxy) && (link.contains("width=") || link.contains("height="))
       ) {
         if (!query.contains("hm=") && link.contains("hm="))
           picture.chatPreview = api::mediaUrl(link);
@@ -1266,6 +1310,9 @@ namespace app {
         }
       }
 
+      if (sameAttachment)
+        refreshAttachmentLink(picture.link, link.substr(options), query);
+
       const int edge = std::max(media.width, media.height);
       if (media.width <= 0 || media.height <= 0) {
         picture.viewerPreview = picture.chatPreview;
@@ -1277,11 +1324,17 @@ namespace app {
       std::string base(attachmentProxy);
       base += path;
       base += '?';
+      std::string_view format;
+      bool hasQuality = false;
       const std::string_view source = picture.chatPreview.empty() ? url : std::string_view(picture.chatPreview);
       if (const auto start = source.find('?'); start != source.npos) {
         for (const auto field : source.substr(start + 1) | std::views::split('&')) {
           const std::string_view option(field);
           if (!option.empty() && !option.starts_with("width=") && !option.starts_with("height=")) {
+            if (option.starts_with("format="))
+              format = option;
+            else if (option.starts_with("quality="))
+              hasQuality = true;
             base += option;
             base += '&';
           }
@@ -1293,10 +1346,16 @@ namespace app {
         };
         return api::mediaUrl(base + "width=" + scaled(media.width) + "&height=" + scaled(media.height));
       };
-      if (edge > 2048 || !picture.chatPreview.empty())
-        picture.viewerPreview = resized(2048);
+      const bool resizeViewer = edge > 2048 || !picture.chatPreview.empty();
       if (picture.chatPreview.empty())
         picture.chatPreview = resized(1024);
+      if (resizeViewer) {
+        if (format.empty())
+          base += "format=webp&";
+        if (!hasQuality && (format.empty() || format == "format=webp"))
+          base += "quality=lossless&";
+        picture.viewerPreview = resized(2048);
+      }
     }
 
     MessageLayout parseMessage(

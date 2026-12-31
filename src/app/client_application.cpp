@@ -3235,12 +3235,13 @@ namespace app {
                         "external-link", "Watch in browser"
                     );
                   } else {
+                    const auto& viewer = pic.viewerPreview.empty() ? pic.media.url : pic.viewerPreview;
                     if (m_viewImage.empty())
                       m_viewerImages.push_back(
-                          {pic.media.url, pic.link.empty() ? pic.media.url : pic.link,
-                           static_cast<float>(pic.media.width), static_cast<float>(pic.media.height), pic.chatPreview}
+                          {viewer, pic.link.empty() ? pic.media.url : pic.link, static_cast<float>(pic.media.width),
+                           static_cast<float>(pic.media.height), pic.chatPreview}
                       );
-                    m_hits.push_back({px, py, pic.width, pic.height, Action::ViewImage, pic.media.url});
+                    m_hits.push_back({px, py, pic.width, pic.height, Action::ViewImage, viewer});
                     const auto cachedImage = m_images.find(preview);
                     const bool animated = pic.animated
                         || pic.media.url.contains(".gif")

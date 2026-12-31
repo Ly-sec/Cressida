@@ -1209,7 +1209,7 @@ namespace app {
     }
   } // namespace
   namespace {
-    void prepareChatPreview(MessagePicture& picture) {
+    void prepareImagePreviews(MessagePicture& picture) {
       const auto& media = picture.media;
       constexpr std::string_view attachmentProxy = "https://media.discordapp.net/attachments/";
       constexpr std::string_view attachmentCdn = "https://cdn.discordapp.com/attachments/";
@@ -1231,52 +1231,72 @@ namespace app {
           && g_ascii_strcasecmp(extension.c_str(), ".jpeg") != 0)
         return;
       const auto query = attachment.substr(path.size());
-      if (query.contains("animated=") || query.contains("width=") || query.contains("height="))
+      if (query.contains("animated="))
         return;
 
       // Keep Discord's refreshed signature when a pasted preview supplies the missing dimensions.
       const auto link = std::string_view(picture.link).substr(0, picture.link.find('#'));
       const auto options = link.find('?');
-      if (link.starts_with(attachmentProxy)
+      if (query.contains("width=") || query.contains("height="))
+        picture.chatPreview = url;
+      else if (
+          link.starts_with(attachmentProxy)
           && options != link.npos
           && link.substr(0, options).substr(attachmentProxy.size()) == path
-          && (link.contains("width=") || link.contains("height="))) {
-        if (!query.contains("hm=") && link.contains("hm=")) {
-          if (auto sized = api::mediaUrl(link); !sized.empty())
-            picture.media.url = std::move(sized);
-          return;
-        }
-        std::string preview(attachmentProxy);
-        preview += attachment;
-        char separator = query.empty() ? '?' : '&';
-        for (const auto field : link.substr(options + 1) | std::views::split('&')) {
-          const std::string_view option(field);
-          if (option.starts_with("width=")
-              || option.starts_with("height=")
-              || (option.starts_with("format=") && !query.contains("format="))
-              || (option.starts_with("quality=") && !query.contains("quality="))) {
-            preview += separator;
-            preview += option;
-            separator = '&';
+          && (link.contains("width=") || link.contains("height="))
+      ) {
+        if (!query.contains("hm=") && link.contains("hm="))
+          picture.chatPreview = api::mediaUrl(link);
+        else {
+          std::string preview(attachmentProxy);
+          preview += attachment;
+          char separator = query.empty() ? '?' : '&';
+          for (const auto field : link.substr(options + 1) | std::views::split('&')) {
+            const std::string_view option(field);
+            if (option.starts_with("width=")
+                || option.starts_with("height=")
+                || (option.starts_with("format=") && !query.contains("format="))
+                || (option.starts_with("quality=") && !query.contains("quality="))) {
+              preview += separator;
+              preview += option;
+              separator = '&';
+            }
           }
+          picture.chatPreview = api::mediaUrl(preview);
         }
-        if (auto sized = api::mediaUrl(preview); !sized.empty())
-          picture.media.url = std::move(sized);
-        return;
       }
 
-      constexpr int maximumEdge = 1024;
       const int edge = std::max(media.width, media.height);
-      if (edge <= maximumEdge || media.width <= 0 || media.height <= 0)
+      if (media.width <= 0 || media.height <= 0) {
+        picture.viewerPreview = picture.chatPreview;
         return;
-      const auto scaled = [edge](int dimension) {
-        return std::to_string(std::max(1, (dimension * maximumEdge + edge / 2) / edge));
+      }
+      if (edge <= 1024 && picture.chatPreview.empty())
+        return;
+
+      std::string base(attachmentProxy);
+      base += path;
+      base += '?';
+      const std::string_view source = picture.chatPreview.empty() ? url : std::string_view(picture.chatPreview);
+      if (const auto start = source.find('?'); start != source.npos) {
+        for (const auto field : source.substr(start + 1) | std::views::split('&')) {
+          const std::string_view option(field);
+          if (!option.empty() && !option.starts_with("width=") && !option.starts_with("height=")) {
+            base += option;
+            base += '&';
+          }
+        }
+      }
+      const auto resized = [&](int maximumEdge) {
+        const auto scaled = [edge, maximumEdge](int dimension) {
+          return std::to_string(std::max<std::int64_t>(1, (std::int64_t{dimension} * maximumEdge + edge / 2) / edge));
+        };
+        return api::mediaUrl(base + "width=" + scaled(media.width) + "&height=" + scaled(media.height));
       };
-      std::string preview(attachmentProxy);
-      preview += attachment;
-      preview += url.contains('?') ? "&width=" : "?width=";
-      preview += scaled(media.width) + "&height=" + scaled(media.height);
-      picture.chatPreview = api::mediaUrl(preview);
+      if (edge > 2048 || !picture.chatPreview.empty())
+        picture.viewerPreview = resized(2048);
+      if (picture.chatPreview.empty())
+        picture.chatPreview = resized(1024);
     }
 
     MessageLayout parseMessage(
@@ -2097,7 +2117,7 @@ namespace app {
     }
     // Cache the request URL with the layout and keep the source intact for image actions.
     for (auto& picture : result.pictures)
-      prepareChatPreview(picture);
+      prepareImagePreviews(picture);
     if (!message.stickers.empty()) {
       if (y > 0)
         y += 4;

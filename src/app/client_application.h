@@ -595,7 +595,10 @@ namespace app {
         bool multiple = false, std::size_t maximumFiles = FilePicker::maximumSelectedFiles,
         std::size_t maximumTotal = FilePicker::maximumSelectionBytes
     );
-    void saveFileChooser(std::uint64_t request, std::string name, std::string mime, std::vector<std::uint8_t> bytes);
+    void saveFileChooser(
+        std::uint64_t request, std::string name, std::string mime, std::vector<std::uint8_t> bytes,
+        FilePicker::Writer writer = {}
+    );
     void openPoll();
     struct ForwardDestination {
       std::string guild, channel, name, detail, avatar;

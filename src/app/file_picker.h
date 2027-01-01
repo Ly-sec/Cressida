@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -51,9 +52,10 @@ namespace app {
         const std::vector<std::string>& uris, std::span<const std::string> types, std::size_t maximum,
         std::size_t maximumTotal, GCancellable* cancellation = nullptr
     );
+    using Writer = std::function<bool(int, GCancellable*)>;
     void save(
         std::uint64_t request, std::string name, std::string mime, std::vector<std::uint8_t> bytes,
-        std::string parentWindow = {}
+        std::string parentWindow = {}, Writer writer = {}
     );
     std::optional<PickedFile> poll();
     static PickedFile readSelection(
@@ -63,8 +65,10 @@ namespace app {
     static constexpr std::size_t maximumSelectedFiles = 50;
     static constexpr std::size_t maximumSelectionBytes = maximumSelectedFiles * 256 * 1024;
     static constexpr std::size_t maximumFileBytes = 20 * 1024 * 1024;
-    static PickedFile
-    writeSelection(const std::string& uri, std::span<const std::uint8_t> bytes, GCancellable* cancellation = nullptr);
+    static PickedFile writeSelection(
+        const std::string& uri, std::span<const std::uint8_t> bytes, GCancellable* cancellation = nullptr,
+        const Writer& writer = {}
+    );
     static constexpr std::size_t maximumSavedBytes = 20 * 1024 * 1024;
 
   private:
@@ -78,6 +82,7 @@ namespace app {
       bool saving = false;
       std::string name;
       std::vector<std::uint8_t> bytes;
+      Writer writer;
       std::optional<std::string> uriList;
       std::string fileListMime;
     };

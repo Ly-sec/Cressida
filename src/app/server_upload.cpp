@@ -148,15 +148,18 @@ namespace app {
     });
   }
   void ClientApplication::saveFileChooser(
-      std::uint64_t request, std::string name, std::string mime, std::vector<std::uint8_t> bytes
+      std::uint64_t request, std::string name, std::string mime, std::vector<std::uint8_t> bytes,
+      FilePicker::Writer writer
   ) {
     m_filePicker.cancel();
     const auto generation = m_filePicker.cancelGeneration();
     m_window.portalParent([this, request, name = std::move(name), mime = std::move(mime), bytes = std::move(bytes),
-                           generation](std::string parentWindow) mutable {
+                           writer = std::move(writer), generation](std::string parentWindow) mutable {
       if (m_filePicker.cancelGeneration() != generation)
         return;
-      m_filePicker.save(request, std::move(name), std::move(mime), std::move(bytes), std::move(parentWindow));
+      m_filePicker.save(
+          request, std::move(name), std::move(mime), std::move(bytes), std::move(parentWindow), std::move(writer)
+      );
     });
   }
   std::string ClientApplication::serverSettingsScope() const {

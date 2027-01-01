@@ -13,6 +13,7 @@
 #include <gio/gio.h>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <ranges>
 #include <stdexcept>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -28,6 +29,39 @@ namespace app {
       g_free(mime);
       g_free(type);
       return result.starts_with("image/") ? result : "";
+    }
+    std::string originalAttachment(std::string_view url, std::string& mime) {
+      constexpr std::string_view cdn = "https://cdn.discordapp.com/attachments/";
+      constexpr std::string_view proxy = "https://media.discordapp.net/attachments/";
+      if (!url.starts_with(cdn) && !url.starts_with(proxy))
+        return {};
+      url.remove_prefix(url.starts_with(cdn) ? cdn.size() : proxy.size());
+      url = url.substr(0, url.find('#'));
+      const auto path = url.substr(0, url.find('?'));
+      const auto dot = path.rfind('.');
+      if (dot == path.npos)
+        return {};
+      std::string type(path.substr(dot + 1));
+      std::ranges::transform(type, type.begin(), g_ascii_tolower);
+      if (type == "jpg")
+        type = "jpeg";
+      if (type != "png" && type != "jpeg" && type != "gif" && type != "webp" && type != "avif")
+        return {};
+      mime = "image/" + type;
+      std::string source(cdn);
+      source += path;
+      if (path.size() < url.size()) {
+        char separator = '?';
+        for (const auto part : url.substr(path.size() + 1) | std::views::split('&')) {
+          const std::string_view field(part);
+          if (field.starts_with("ex=") || field.starts_with("is=") || field.starts_with("hm=")) {
+            source += separator;
+            source += field;
+            separator = '&';
+          }
+        }
+      }
+      return source;
     }
     std::string imageFilename(const std::string& link, const std::string& mime) {
       std::string name = "image";
@@ -162,11 +196,24 @@ namespace app {
         mime = draft->upload.mime;
         name = draft->upload.filename;
       } else {
-        const auto source = link.empty() ? m_viewImage : link;
-        auto& cached = m_images[source];
-        cached.uses |= imageUseMask(ImageUse::Content);
-        if (cached.bytes.empty()) {
-          if (!m_demo && (m_pendingImages.contains(source) || m_assets.request(source))) {
+        auto source = action == Action::SaveImage && !m_demo ? originalAttachment(link, mime) : std::string{};
+        if (source.empty())
+          source = link.empty() ? m_viewImage : link;
+        const auto cached = m_images.find(source);
+        if (cached == m_images.end() || cached->second.bytes.empty()) {
+          if (!mime.empty()) {
+            m_imageSaveRequest = ++m_imageSaveSerial;
+            saveFileChooser(
+                m_imageSaveRequest, imageFilename(source, mime), mime, {},
+                [source, mime](int fd, GCancellable* cancel) {
+                  const auto header =
+                      api::downloadImageAttachment(source, fd, [cancel] { return g_cancellable_is_cancelled(cancel); });
+                  return imageMime(header) == mime;
+                }
+            );
+            m_imageStatus = "Choose where to save the original image…";
+          } else if (!m_demo && (m_pendingImages.contains(source) || m_assets.request(source))) {
+            m_images[source].uses |= imageUseMask(ImageUse::Content);
             m_pendingImages[source] |= imageUseMask(ImageUse::Content);
             m_imageActionSource = source;
             m_imageActionViewer = m_viewImage;
@@ -177,7 +224,8 @@ namespace app {
           m_window.invalidate();
           return;
         }
-        bytes = cached.bytes;
+        cached->second.uses |= imageUseMask(ImageUse::Content);
+        bytes = cached->second.bytes;
         mime = imageMime(bytes);
         name = imageFilename(source, mime);
       }

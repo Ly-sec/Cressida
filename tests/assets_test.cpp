@@ -1,8 +1,10 @@
 #include "api/assets.h"
+#include "api/models.h"
 
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -450,6 +452,30 @@ namespace {
         "Destruction stops both in-flight requests before joining their workers"
     );
   }
+  void testAttachmentDownloadGuards() {
+    const std::string attachment = "https://cdn.discordapp.com/attachments/10/20/image.png";
+    const std::string avatar = "https://cdn.discordapp.com/avatars/10/avatar.png";
+    std::unique_ptr<std::FILE, int (*)(std::FILE*)> file(std::tmpfile(), std::fclose);
+    const int fd = file ? fileno(file.get()) : -1;
+    require(fd >= 0, "Create a temporary download destination");
+    bool checked = false;
+    const auto cancelled = [&] {
+      checked = true;
+      return true;
+    };
+    require(
+        api::downloadImageAttachment(attachment, -1, cancelled).empty() && !checked,
+        "Reject an invalid destination before checking cancellation"
+    );
+    require(
+        !api::mediaUrl(avatar).empty() && api::downloadImageAttachment(avatar, fd, cancelled).empty() && !checked,
+        "Reject a valid Discord avatar URL before starting an attachment download"
+    );
+    require(
+        api::downloadImageAttachment(attachment, fd, cancelled).empty() && checked && lseek(fd, 0, SEEK_END) == 0,
+        "An already cancelled attachment download returns no header and writes no bytes"
+    );
+  }
   void testFullAnimationResult() {
     LoaderFixture fixture(false, 40 * mebibyte, media::animationStorageLimit);
     api::Assets assets([&](const auto& path, bool poster, auto stop) { return fixture.load(path, poster, stop); });
@@ -468,6 +494,7 @@ namespace {
 
 int main() {
   try {
+    testAttachmentDownloadGuards();
     testQueuedCancellation();
     testCompletedCancellation();
     testInFlightGenerationRace();

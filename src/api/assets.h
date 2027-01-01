@@ -14,6 +14,8 @@
 #include <vector>
 
 namespace api {
+  std::vector<unsigned char>
+  downloadImageAttachment(const std::string& url, int fd, const std::function<bool()>& cancelled);
   struct Asset {
     std::string path;
     std::vector<unsigned char> bytes;

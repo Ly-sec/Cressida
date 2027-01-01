@@ -56,7 +56,7 @@ namespace api {
     };
     constexpr std::size_t maximumPendingBytes = media::animationStorageLimit + maxUploadBytes * 2;
     constexpr std::size_t maximumPendingResults = 128;
-    constexpr std::size_t maximumAttachmentBytes = 1024 * 1024 * 1024;
+    constexpr std::size_t maximumAttachmentBytes = 128 * 1024 * 1024;
     struct Download {
       std::vector<unsigned char> bytes;
       std::stop_token stop;

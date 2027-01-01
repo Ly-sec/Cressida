@@ -504,6 +504,51 @@ int main() {
             && app::FilePicker::readSelection(uri(saved), images, png.size()).bytes == replacement,
         "Oversized images fail without truncating existing content"
     );
+    bool started = false;
+    result = app::FilePicker::writeSelection(uri(link), {}, nullptr, [&](int, GCancellable*) {
+      started = true;
+      return false;
+    });
+    require(!result.error.empty() && !started, "Reject a symlink destination before starting a download");
+
+    for (bool cancel : {false, true}) {
+      bool wrotePartial = false;
+      auto* token = g_cancellable_new();
+      result = app::FilePicker::writeSelection(uri(saved), {}, token, [&](int fd, GCancellable* active) {
+        wrotePartial = ::write(fd, png.data(), 16) == 16;
+        if (cancel)
+          g_cancellable_cancel(active);
+        return false;
+      });
+      g_object_unref(token);
+      require(
+          wrotePartial
+              && result.cancelled == cancel
+              && result.error.empty() == cancel
+              && app::FilePicker::readSelection(uri(saved), images, png.size()).bytes == replacement,
+          "Failed and cancelled streams preserve the previous file and report distinct outcomes"
+      );
+    }
+    const auto streamed = directory.file("streamed.png");
+    result = app::FilePicker::writeSelection(uri(streamed), {}, nullptr, [&](int fd, GCancellable*) {
+      for (std::size_t at = 0; at < tooLarge.size();) {
+        const auto count = ::write(fd, tooLarge.data() + at, std::min<std::size_t>(64 * 1024, tooLarge.size() - at));
+        if (count < 0 && errno == EINTR)
+          continue;
+        if (count <= 0)
+          return false;
+        at += static_cast<std::size_t>(count);
+      }
+      return true;
+    });
+    require(
+        result.saving
+            && result.error.empty()
+            && !result.cancelled
+            && result.bytes.empty()
+            && std::filesystem::file_size(streamed) == tooLarge.size(),
+        "Streamed saves can exceed the in-memory image limit"
+    );
     for (const auto& file : std::filesystem::directory_iterator(directory.file(".")))
       require(
           !file.path().filename().string().starts_with(".cressida-image-"), "Saves do not leave partial temporary files"
@@ -563,6 +608,19 @@ int main() {
               && !result.cancelled
               && app::FilePicker::readSelection(uri(target), images, png.size()).bytes == png,
           "A private SaveFile portal receives the suggested filename/filter and writes the selected destination"
+      );
+      picker.save(18, "original.png", "image/png", {}, {}, [&](int fd, GCancellable*) {
+        return ::write(fd, replacement.data(), replacement.size()) == static_cast<ssize_t>(replacement.size());
+      });
+      result = waitForResult(picker);
+      require(
+          portal.valid
+              && result.request == 18
+              && result.saving
+              && result.error.empty()
+              && !result.cancelled
+              && app::FilePicker::readSelection(uri(target), images, replacement.size()).bytes == replacement,
+          "The save portal passes the selected destination to the writer and publishes its exact bytes"
       );
       portal.opening = true;
       portal.destinations = {uri(selected), uri(mislabeled)};
